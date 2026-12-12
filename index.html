@@ -92,6 +92,13 @@
 
     <section class="auth-panel" aria-label="Authentication">
         <div class="auth-card">
+            <div style="display:flex; justify-content:flex-end; margin-bottom:10px;">
+                <div class="site-lang-bar" id="authLangBar" role="group" aria-label="Select website language">
+                    <button type="button" class="site-lang-btn active" data-site-lang="en" onclick="setSiteLanguage('en')">English</button>
+                    <button type="button" class="site-lang-btn" data-site-lang="hi" onclick="setSiteLanguage('hi')">हिंदी</button>
+                    <button type="button" class="site-lang-btn" data-site-lang="mr" onclick="setSiteLanguage('mr')">मराठी</button>
+                </div>
+            </div>
             <div class="auth-card-head">
                 <h2>Access your workspace</h2>
                 <p>Sign in with your business account or create one in seconds.</p>
@@ -211,16 +218,17 @@
                 Overview
             </button>
 
-            <p class="menu-label">Logistics Services</p>
+            <p class="menu-label">1 · Plan &amp; Dispatch</p>
             <button type="button" class="nav-btn" data-page="routeplanner" onclick="showPage('routeplanner', this)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
                 ROUTE PLANNER
                 <span class="nav-tag" style="background:rgba(57,214,192,0.18); color:#39d6c0;">MAP</span>
             </button>
 
-            <button type="button" class="nav-btn" data-page="connect" onclick="showPage('connect', this)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.78 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.73 0-1.25.4-1.51 1z"/></svg>
-                CONNECT
+            <button type="button" class="nav-btn" data-page="coco" onclick="showPage('coco', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M9 11l3 3L22 4"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.78 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.73 0-1.25.4-1.51 1z"/></svg>
+                CO&amp;CO
+                <span class="nav-tag" style="background:rgba(57,214,192,0.18); color:#39d6c0;">HUB</span>
             </button>
 
             <button type="button" class="nav-btn" data-page="loadloop" onclick="showPage('loadloop', this)">
@@ -228,9 +236,11 @@
                 LOOP LOAD
             </button>
 
-            <button type="button" class="nav-btn" data-page="coordinate" onclick="showPage('coordinate', this)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-                COORDINATE
+            <p class="menu-label">2 · Monitor &amp; Rescue</p>
+            <button type="button" class="nav-btn" data-page="telemetry" onclick="showPage('telemetry', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
+                TELEMETRY
+                <span class="nav-tag" style="background:rgba(57,214,192,0.18); color:#39d6c0;">IOT</span>
             </button>
 
             <button type="button" class="nav-btn" data-page="routerescue" onclick="showPage('routerescue', this)">
@@ -239,11 +249,11 @@
                 <span class="nav-tag">LIVE</span>
             </button>
 
-            <p class="menu-label">Monitoring &amp; Analytics</p>
-            <button type="button" class="nav-btn" data-page="telemetry" onclick="showPage('telemetry', this)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
-                TELEMETRY
-                <span class="nav-tag" style="background:rgba(57,214,192,0.18); color:#39d6c0;">IOT</span>
+            <p class="menu-label">3 · Resolution &amp; Insights</p>
+            <button type="button" class="nav-btn" data-page="complaints" onclick="showPage('complaints', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                COMPLAINTS
+                <span id="navComplaintsBadge" class="nav-tag hidden">0</span>
             </button>
 
             <button type="button" class="nav-btn" data-page="insights" onclick="showPage('insights', this)">
@@ -277,6 +287,11 @@
             </div>
 
             <div class="topbar-right">
+                <div class="site-lang-bar" id="globalLangBar" role="group" aria-label="Select website language">
+                    <button type="button" class="site-lang-btn active" data-site-lang="en" onclick="setSiteLanguage('en')">English</button>
+                    <button type="button" class="site-lang-btn" data-site-lang="hi" onclick="setSiteLanguage('hi')">हिंदी</button>
+                    <button type="button" class="site-lang-btn" data-site-lang="mr" onclick="setSiteLanguage('mr')">मराठी</button>
+                </div>
                 <span id="topbarRole" class="role-badge">business</span>
                 <div class="user-chip">
                     <div id="topbarAvatar" class="user-avatar">AM</div>
@@ -494,7 +509,7 @@
                                 <h3>Recent Shipments</h3>
                                 <p class="card-subtitle">Live dispatch status across your corridors</p>
                             </div>
-                            <button type="button" class="btn btn-secondary btn-sm" onclick="navigateToPage('coordinate')">Manage All</button>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="openCocoCoordination()">Manage All</button>
                         </div>
                         <div id="recentShipmentsList">
                             <div class="skeleton-line"></div>
@@ -515,18 +530,18 @@
                                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
                                 </div>
                                 <div>
-                                    <strong>SMART ROUTE PLANNER</strong>
+                                    <strong>1. SMART ROUTE PLANNER</strong>
                                     <span>Compare routes by distance, traffic, fuel, tolls, weather &amp; restrictions on a live map.</span>
                                 </div>
                             </button>
 
-                            <button type="button" class="module-tile" onclick="navigateToPage('connect')">
+                            <button type="button" class="module-tile coco-tile" onclick="navigateToPage('coco')">
                                 <div class="module-tile-icon" aria-hidden="true">
                                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
                                 </div>
                                 <div>
-                                    <strong>CONNECT</strong>
-                                    <span>Discover transporters, warehouses &amp; customs brokers.</span>
+                                    <strong>2. CO&amp;CO (Connect &amp; Coordinate)</strong>
+                                    <span>Discover partners, manage connections, coordinate warehouse/pickup schedules &amp; track shipments.</span>
                                 </div>
                             </button>
 
@@ -535,28 +550,8 @@
                                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
                                 </div>
                                 <div>
-                                    <strong>LOOP LOAD</strong>
-                                    <span>Chain return loads (e.g. Pune → JNPT → Bhiwandi → Pune) to avoid empty backhauls.</span>
-                                </div>
-                            </button>
-
-                            <button type="button" class="module-tile" onclick="navigateToPage('coordinate')">
-                                <div class="module-tile-icon" aria-hidden="true">
-                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-                                </div>
-                                <div>
-                                    <strong>COORDINATE</strong>
-                                    <span>Track shipments, update milestones &amp; manage quotes.</span>
-                                </div>
-                            </button>
-
-                            <button type="button" class="module-tile is-rescue" onclick="navigateToPage('routerescue')">
-                                <div class="module-tile-icon" aria-hidden="true">
-                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                                </div>
-                                <div>
-                                    <strong>ROUTERESCUE</strong>
-                                    <span>Report delays and get instant rescue carrier suggestions.</span>
+                                    <strong>3. LOOP LOAD</strong>
+                                    <span>Book nearby trucks, share partial cargo, chain return loads &amp; manage MSME ERP billing.</span>
                                 </div>
                             </button>
 
@@ -565,8 +560,28 @@
                                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
                                 </div>
                                 <div>
-                                    <strong>TELEMETRY</strong>
+                                    <strong>4. TELEMETRY</strong>
                                     <span>Track live weather, cargo temperature, vehicle sensors &amp; equipment health.</span>
+                                </div>
+                            </button>
+
+                            <button type="button" class="module-tile is-rescue" onclick="navigateToPage('routerescue')">
+                                <div class="module-tile-icon" aria-hidden="true">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                                </div>
+                                <div>
+                                    <strong>5. ROUTERESCUE</strong>
+                                    <span>Escalate transit delays, score standby carriers &amp; confirm rescue assignments.</span>
+                                </div>
+                            </button>
+
+                            <button type="button" class="module-tile" onclick="navigateToPage('complaints')">
+                                <div class="module-tile-icon" aria-hidden="true">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                                </div>
+                                <div>
+                                    <strong>6. COMPLAINTS &amp; DISPUTES</strong>
+                                    <span>Raise cargo/payment claims, attach evidence &amp; track dispute resolution timelines.</span>
                                 </div>
                             </button>
                         </div>
@@ -811,38 +826,57 @@
             </section>
 
             <!-- ================= CONNECT ================= -->
-            <section id="connect" class="page-section hidden">
+            <!-- ================= CO&CO (CONNECT & COORDINATE UNIFIED HUB) ================= -->
+            <section id="coco" class="page-section hidden">
 
-                <div class="page-hero">
+                <div class="coco-masthead">
                     <div>
-                        <h1>CONNECT — Partner Network &amp; Execution</h1>
-                        <p>Search 92+ imported transporters &amp; electrical suppliers, manage connections, compare quotes, track shipments, and store compliance documents.</p>
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+                            <span class="coco-brand-pill">CO&amp;CO · UNIFIED COLLABORATION HUB</span>
+                            <span class="badge badge-teal">PARTNERS + SCHEDULES + EXECUTION</span>
+                        </div>
+                        <h1>CO&amp;CO — Connect &amp; Coordinate</h1>
+                        <p>Discover verified supply chain partners, collaborate on operational requirements, synchronize warehouse &amp; pickup schedules, and track unified logistics activity.</p>
                     </div>
-                    <div class="hero-actions">
-                        <span class="badge badge-neutral" title="External GPS, ERPNext & Payment APIs are not connected">Demo Mode: Local SQLite · No Live GPS/ERPNext/Payments</span>
+                    <div class="coco-mast-stats">
+                        <div class="coco-mast-chip"><span>Partnerships</span><strong id="cocoMastConns">0</strong></div>
+                        <div class="coco-mast-chip"><span>Active Tasks</span><strong id="cocoMastTasks">0</strong></div>
+                        <div class="coco-mast-chip is-alert"><span>Conflicts</span><strong id="cocoMastConflicts">0</strong></div>
                     </div>
                 </div>
 
-                <!-- CONNECT Sub-Navigation Tabs -->
-                <div class="connect-tabs" role="tablist" aria-label="CONNECT workspace sections">
+                <!-- CO&CO Sub-Navigation Tabs -->
+                <div class="connect-tabs" role="tablist" aria-label="CO&CO workspace sections">
                     <button type="button" class="connect-tab active" data-connect-tab="directory" onclick="switchConnectTab('directory', this)">
-                        Directory &amp; Filters
+                        Discover &amp; Connect
                         <span id="connectTabCountDir" class="connect-tab-count">0</span>
                     </button>
                     <button type="button" class="connect-tab" data-connect-tab="connections" onclick="switchConnectTab('connections', this)">
-                        Connections
+                        Collaboration Hub
                         <span id="connectTabCountConn" class="connect-tab-count">0</span>
                     </button>
+                    <button type="button" class="connect-tab" data-connect-tab="coordination" onclick="switchConnectTab('coordination', this)">
+                        Operational Coordination
+                        <span id="cocoTabCountCoord" class="connect-tab-count">0</span>
+                    </button>
                     <button type="button" class="connect-tab" data-connect-tab="quotes" onclick="switchConnectTab('quotes', this)">
-                        Post Shipment &amp; Quotes
+                        Multi-RFQ &amp; Quotes
                         <span id="connectTabCountQuotes" class="connect-tab-count">0</span>
                     </button>
+                    <button type="button" class="connect-tab" data-connect-tab="projects" onclick="switchConnectTab('projects', this)">
+                        Projects
+                        <span id="connectTabCountProjects" class="connect-tab-count">0</span>
+                    </button>
                     <button type="button" class="connect-tab" data-connect-tab="tracking" onclick="switchConnectTab('tracking', this)">
-                        Shipment Tracking
+                        Tracking
                     </button>
                     <button type="button" class="connect-tab" data-connect-tab="documents" onclick="switchConnectTab('documents', this)">
                         Documents
                         <span id="connectTabCountDocs" class="connect-tab-count">0</span>
+                    </button>
+                    <button type="button" class="connect-tab" data-connect-tab="analytics" onclick="switchConnectTab('analytics', this)">
+                        Shared Activity
+                        <span id="connectTabCountAlerts" class="connect-tab-count">0</span>
                     </button>
                 </div>
 
@@ -871,8 +905,79 @@
                         </div>
                     </div>
 
-                    <div class="connect-disclaimer-banner">
-                        <strong>Directory Provenance Notice:</strong> Transporter listings are imported from <em>IndiaMART (Dec 2026)</em> and electrical suppliers from public B2B directories. Missing rates, ratings, and verification statuses are intentionally preserved as <strong>Not listed / Unverified</strong>—always verify GST number and rates before booking.
+                    <div class="connect-disclaimer-banner" style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+                        <div>
+                            <strong>Directory Hygiene &amp; Compliance:</strong> Logistics providers (Transporters, Warehouses, Forwarders, Customs Brokers, Shipping Lines) are cleanly separable from general Electrical Suppliers. Validate GSTIN &amp; KYC badges before booking.
+                        </div>
+                        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                            <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; font-weight:600; cursor:pointer;">
+                                <input type="checkbox" id="providerLogisticsOnly" onchange="filterProviders()">
+                                Logistics Partners Only (Hide Suppliers)
+                            </label>
+                            <button type="button" class="btn btn-primary btn-sm" onclick="togglePartnerRegisterCard()">+ Partner GST Onboarding</button>
+                        </div>
+                    </div>
+
+                    <div id="partnerRegisterCard" class="section-card hidden" style="margin-bottom:16px;">
+                        <div class="card-header">
+                            <div>
+                                <h3>Partner Onboarding &amp; GST KYC Verification</h3>
+                                <p class="card-subtitle">Register Transporter, Warehouse, Freight Forwarder, Customs Broker, or Shipping Line</p>
+                            </div>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="togglePartnerRegisterCard()">Close</button>
+                        </div>
+                        <form id="partnerRegisterForm" class="grid-form" onsubmit="registerConnectPartner(event)">
+                            <div class="field-group">
+                                <label for="regPartnerName">Company Name</label>
+                                <input type="text" id="regPartnerName" placeholder="Konkan Port Shuttle Pvt Ltd" required>
+                            </div>
+                            <div class="field-group">
+                                <label for="regPartnerCategory">Stakeholder Category</label>
+                                <select id="regPartnerCategory" required>
+                                    <option value="Transporter">Transporter</option>
+                                    <option value="Warehouse">Warehouse</option>
+                                    <option value="Freight Forwarder">Freight Forwarder</option>
+                                    <option value="Customs Broker">Customs Broker</option>
+                                    <option value="Shipping Line">Shipping Line</option>
+                                    <option value="Electrical Business">Supplier (Electrical Business)</option>
+                                </select>
+                            </div>
+                            <div class="field-group">
+                                <label for="regPartnerLocation">Base City / Hub</label>
+                                <input type="text" id="regPartnerLocation" placeholder="JNPT / Panvel, Navi Mumbai" required>
+                            </div>
+                            <div class="field-group">
+                                <label for="regPartnerService">Core Capabilities</label>
+                                <input type="text" id="regPartnerService" placeholder="20ft / 40ft container haulage &amp; port shuttle" required>
+                            </div>
+                            <div class="field-group">
+                                <label for="regPartnerGst">GST Number (15-char GSTIN)</label>
+                                <input type="text" id="regPartnerGst" placeholder="27AAACK4410E1Z5" maxlength="15">
+                            </div>
+                            <div class="field-group">
+                                <label for="regPartnerIec">IEC / CHA / Fleet Licence</label>
+                                <input type="text" id="regPartnerIec" placeholder="IEC-0392110482">
+                            </div>
+                            <div class="field-group">
+                                <label for="regPartnerPorts">Supported Ports / ICDs</label>
+                                <input type="text" id="regPartnerPorts" placeholder="JNPT, Mundra, Pune ICD">
+                            </div>
+                            <div class="field-group">
+                                <label for="regPartnerLanes">Primary Trade Lanes</label>
+                                <input type="text" id="regPartnerLanes" placeholder="Pune → JNPT, Bhiwandi → Delhi">
+                            </div>
+                            <div class="field-group">
+                                <label for="regPartnerPrice">Indicative Rate</label>
+                                <input type="text" id="regPartnerPrice" placeholder="₹14,500 / trip">
+                            </div>
+                            <div class="field-group">
+                                <label for="regPartnerCapacity">Live Capacity Note</label>
+                                <input type="text" id="regPartnerCapacity" placeholder="4 trailers open this week">
+                            </div>
+                            <div class="full-span">
+                                <button type="submit" class="btn btn-primary">Validate GST &amp; Onboard Partner</button>
+                            </div>
+                        </form>
                     </div>
 
                     <div class="section-card">
@@ -898,6 +1003,7 @@
                                 <button type="button" class="filter-pill" data-category="Warehouse" onclick="selectProviderCategory('Warehouse', this)">Warehouses</button>
                                 <button type="button" class="filter-pill" data-category="Freight Forwarder" onclick="selectProviderCategory('Freight Forwarder', this)">Freight Forwarders</button>
                                 <button type="button" class="filter-pill" data-category="Customs Broker" onclick="selectProviderCategory('Customs Broker', this)">Customs Brokers</button>
+                                <button type="button" class="filter-pill" data-category="Shipping Line" onclick="selectProviderCategory('Shipping Line', this)">Shipping Lines</button>
                             </div>
                             <input type="hidden" id="providerCategory" value="all">
 
@@ -931,6 +1037,20 @@
                                         <option value="Unverified">Unverified</option>
                                         <option value="TrustSEAL">TrustSEAL Listed</option>
                                     </select>
+                                </div>
+                                <div class="field-group">
+                                    <label for="providerFilterBadge">Badge Level</label>
+                                    <select id="providerFilterBadge" onchange="filterProviders()">
+                                        <option value="all">All Badges</option>
+                                        <option value="TrustSEAL">TrustSEAL</option>
+                                        <option value="Verified">Verified</option>
+                                        <option value="Basic KYC">Basic KYC</option>
+                                        <option value="Unverified">Unverified</option>
+                                    </select>
+                                </div>
+                                <div class="field-group">
+                                    <label for="providerFilterPort">Port / Corridor</label>
+                                    <input type="text" id="providerFilterPort" placeholder="e.g. JNPT, Mundra, Pune" oninput="filterProviders()">
                                 </div>
                                 <div class="field-group">
                                     <label for="providerFilterSource">Directory Source</label>
@@ -984,6 +1104,7 @@
                                     <option value="Warehouse">Warehouse</option>
                                     <option value="Freight Forwarder">Freight Forwarder</option>
                                     <option value="Customs Broker">Customs Broker</option>
+                                    <option value="Shipping Line">Shipping Line</option>
                                 </select>
                             </div>
 
@@ -1027,24 +1148,302 @@
                     </div>
                 </div>
 
-                <!-- TAB 2: CONNECTION REQUESTS -->
+                <!-- TAB 2: CONNECTION REQUESTS & DIRECT MESSAGING -->
                 <div id="connectTab-connections" class="connect-tab-panel hidden">
-                    <div class="section-card">
-                        <div class="card-header">
-                            <div>
-                                <h3>Partner Connection Requests</h3>
-                                <p class="card-subtitle">Manage partner inquiries, supplier onboarding, and shipment tie-ups</p>
+                    <div class="split-workspace">
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Partner Connection Requests</h3>
+                                    <p class="card-subtitle">Manage partner inquiries, supplier onboarding, and shipment tie-ups</p>
+                                </div>
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="loadConnectConnections()">Refresh</button>
                             </div>
-                            <button type="button" class="btn btn-secondary btn-sm" onclick="loadConnectConnections()">Refresh</button>
+                            <p class="provider-meta" style="margin-bottom:14px;">
+                                <em>Workflow note:</em> Business users send and withdraw requests. Admins (<code>admin@relay360.in</code>) can approve (<strong>Connected</strong>) or decline requests. Click <strong>Message</strong> to chat directly with any partner.
+                            </p>
+                            <div id="connectConnectionsList"></div>
                         </div>
-                        <p class="provider-meta" style="margin-bottom:14px;">
-                            <em>Demo workflow note:</em> Business users send and withdraw requests. Admins (<code>admin@relay360.in</code>) can approve (<strong>Connected</strong>) or decline requests.
-                        </p>
-                        <div id="connectConnectionsList"></div>
+
+                        <div class="section-card" id="connectChatCard">
+                            <div class="card-header">
+                                <div>
+                                    <h3 id="connectChatTitle">Direct Partner Messaging</h3>
+                                    <p id="connectChatSub" class="card-subtitle">Select a connection on the left to open persistent thread</p>
+                                </div>
+                                <span class="badge badge-teal">Encrypted DB Thread</span>
+                            </div>
+                            <div id="connectChatThread" class="connect-chat-thread">
+                                <p class="provider-meta">Click "Open Chat" on any partner connection to coordinate pickups, KYC, or documents.</p>
+                            </div>
+                            <form id="connectChatForm" class="grid-form" style="margin-top:12px;" onsubmit="sendConnectionMessage(event)">
+                                <div class="field-group">
+                                    <label for="connectChatRole">Acting Role</label>
+                                    <select id="connectChatRole">
+                                        <option value="Business Owner">Business Owner</option>
+                                        <option value="Project Manager">Project Manager</option>
+                                        <option value="Transporter">Transporter</option>
+                                        <option value="Customs Broker">Customs Broker</option>
+                                        <option value="Freight Forwarder">Freight Forwarder</option>
+                                        <option value="Warehouse Operator">Warehouse Operator</option>
+                                    </select>
+                                </div>
+                                <div class="field-group">
+                                    <label for="connectChatInput">Message</label>
+                                    <input type="text" id="connectChatInput" placeholder="Share truck RC, dock timing, or e-way bill note..." required>
+                                </div>
+                                <div class="full-span">
+                                    <button type="submit" id="connectChatSendBtn" class="btn btn-primary btn-full" disabled>Send Message</button>
+                                </div>
+                            </form>
+                        </div>
                     </div>
                 </div>
 
-                <!-- TAB 3: POST SHIPMENT & QUOTATION COMPARISON -->
+                <!-- TAB 3: OPERATIONAL COORDINATION (UNIFIED SCHEDULE, WAREHOUSE SYNC, SHIPMENTS & SPACE SHARING) -->
+                <div id="cocoTab-coordination" class="connect-tab-panel hidden">
+                    <div id="cocoConflictBanner" class="rr-critical-banner hidden" style="margin-bottom:18px;"></div>
+
+                    <div class="split-workspace" style="margin-bottom:20px;">
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Schedule Coordination &amp; Task Assignment</h3>
+                                    <p class="card-subtitle">Synchronize warehouse slots, transporter schedules, pickup/delivery windows &amp; handovers</p>
+                                </div>
+                                <span class="badge badge-teal">Conflict Check Active</span>
+                            </div>
+                            <form id="cocoScheduleForm" class="grid-form" onsubmit="submitCocoTask(event)">
+                                <div class="field-group full-span">
+                                    <label for="cocoTaskTitle">Coordination Task Title</label>
+                                    <input type="text" id="cocoTaskTitle" placeholder="JNPT Cross-Dock &amp; Export Handover" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="cocoTaskType">Operation Type</label>
+                                    <select id="cocoTaskType">
+                                        <option value="Pickup Schedule">Pickup Schedule</option>
+                                        <option value="Delivery Handover">Delivery Handover</option>
+                                        <option value="Warehouse Slot">Warehouse Slot</option>
+                                        <option value="Customs Clearance">Customs Clearance</option>
+                                        <option value="Fleet Dispatch">Fleet Dispatch</option>
+                                    </select>
+                                </div>
+                                <div class="field-group">
+                                    <label for="cocoPartnerSel">Assigned Connected Partner</label>
+                                    <select id="cocoPartnerSel">
+                                        <option value="">Select partner</option>
+                                    </select>
+                                </div>
+                                <div class="field-group">
+                                    <label for="cocoAssignedTo">Responsible Coordinator / Lead</label>
+                                    <input type="text" id="cocoAssignedTo" placeholder="Vikram Shinde / Dock Lead" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="cocoLocation">Hub / Facility Location</label>
+                                    <input type="text" id="cocoLocation" list="hubLocations" placeholder="Panvel / Bhiwandi" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="cocoWarehouseName">Warehouse Facility</label>
+                                    <input type="text" id="cocoWarehouseName" placeholder="Konkan Reefer &amp; Bonded Warehouse">
+                                </div>
+                                <div class="field-group">
+                                    <label for="cocoWarehouseSlot">Warehouse Dock / Bay Slot</label>
+                                    <input type="text" id="cocoWarehouseSlot" placeholder="Bay-B04 (10:00–14:00)">
+                                </div>
+                                <div class="field-group">
+                                    <label for="cocoTransporterSched">Transporter / Fleet Run</label>
+                                    <input type="text" id="cocoTransporterSched" placeholder="MH-12-TR-4402 · Pune Express">
+                                </div>
+                                <div class="field-group">
+                                    <label for="cocoShipmentSel">Linked Shipment (optional)</label>
+                                    <select id="cocoShipmentSel">
+                                        <option value="">None</option>
+                                    </select>
+                                </div>
+                                <div class="field-group">
+                                    <label for="cocoPickupTime">Pickup Window</label>
+                                    <input type="datetime-local" id="cocoPickupTime" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="cocoDeliveryTime">Delivery / Handover Window</label>
+                                    <input type="datetime-local" id="cocoDeliveryTime" required>
+                                </div>
+                                <div class="field-group full-span">
+                                    <label for="cocoNotes">Operational Requirements / Handover Notes</label>
+                                    <input type="text" id="cocoNotes" placeholder="Weighment slip + forklift gate pass required at Bay-B04">
+                                </div>
+                                <div class="full-span">
+                                    <button type="submit" class="btn btn-primary btn-full">Schedule Task &amp; Check Conflicts</button>
+                                </div>
+                            </form>
+                        </div>
+
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Coordination Board &amp; Handovers</h3>
+                                    <p class="card-subtitle">Track task statuses, approvals, conflicts &amp; partner handovers</p>
+                                </div>
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="loadCocoCoordination()">Refresh</button>
+                            </div>
+                            <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px; align-items:center;">
+                                <select id="cocoFilterStatus" class="rr-compact-select" onchange="loadCocoCoordination()">
+                                    <option value="all">All Task Statuses</option>
+                                    <option value="Scheduled">Scheduled</option>
+                                    <option value="In Progress">In Progress</option>
+                                    <option value="Handover Pending">Handover Pending</option>
+                                    <option value="Handed Over">Handed Over</option>
+                                    <option value="Completed">Completed</option>
+                                    <option value="Blocked">Blocked</option>
+                                </select>
+                                <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; cursor:pointer;">
+                                    <input type="checkbox" id="cocoConflictsOnly" onchange="loadCocoCoordination()">
+                                    Conflicts Only
+                                </label>
+                            </div>
+                            <div id="cocoTasksList"></div>
+                        </div>
+                    </div>
+
+                    <!-- Merged Dispatch & Execution Controls (formerly COORDINATE) -->
+                    <div class="section-card" style="margin-bottom:20px;">
+                        <div class="card-header">
+                            <div>
+                                <h3>Dispatch New Shipment</h3>
+                                <p class="card-subtitle">Log goods, transport medium, corridor distance, and automatic ₹/km rate</p>
+                            </div>
+                        </div>
+                        <form id="createShipmentForm" class="grid-form" onsubmit="createShipment(event)">
+                            <div class="field-group">
+                                <label for="newShipmentRoute">Route</label>
+                                <input type="text" id="newShipmentRoute" placeholder="Nashik → JNPA" required>
+                            </div>
+                            <div class="field-group">
+                                <label for="newShipmentPartner">Logistics Partner</label>
+                                <input type="text" id="newShipmentPartner" placeholder="Western Transport Services">
+                            </div>
+                            <div class="field-group">
+                                <label for="newShipmentGoods">Goods Type</label>
+                                <select id="newShipmentGoods">
+                                    <option value="General Goods">General Goods</option>
+                                    <option value="Food Products">Food Products</option>
+                                    <option value="Textiles">Textiles</option>
+                                    <option value="Electronics">Electronics</option>
+                                    <option value="Refrigerated Goods">Refrigerated Goods</option>
+                                    <option value="Industrial Machinery">Industrial Machinery</option>
+                                </select>
+                            </div>
+                            <div class="field-group">
+                                <label for="newShipmentMedium">Transport Medium</label>
+                                <select id="newShipmentMedium">
+                                    <option value="Road">Road</option>
+                                    <option value="Rail">Rail</option>
+                                    <option value="Sea">Sea</option>
+                                    <option value="Air">Air</option>
+                                </select>
+                            </div>
+                            <div class="field-group">
+                                <label for="newShipmentDistance">Distance (km)</label>
+                                <input type="number" id="newShipmentDistance" min="1" step="1" value="195" required>
+                            </div>
+                            <div class="field-group">
+                                <label for="newShipmentStatus">Initial Status</label>
+                                <select id="newShipmentStatus">
+                                    <option value="Pending">Pending</option>
+                                    <option value="Processing">Processing</option>
+                                    <option value="In Transit">In Transit</option>
+                                    <option value="Delivered">Delivered</option>
+                                </select>
+                            </div>
+                            <div class="full-span">
+                                <button type="submit" class="btn btn-primary">Create Shipment</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <div class="two-col-grid" style="margin-bottom:20px;">
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Active &amp; Past Shipments</h3>
+                                    <p class="card-subtitle">Change status inline to update telemetry</p>
+                                </div>
+                            </div>
+                            <div id="coordinateShipmentsList"></div>
+                        </div>
+
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Quotation Requests</h3>
+                                    <p class="card-subtitle">Accept, quote, or cancel partner requests</p>
+                                </div>
+                            </div>
+                            <div id="coordinateQuotationsList"></div>
+                        </div>
+                    </div>
+
+                    <div class="section-card">
+                        <div class="card-header">
+                            <div>
+                                <h3>Container Space Sharing (Co-Shipper Pooling)</h3>
+                                <p class="card-subtitle">Share container space with multiple exporters on the same route &amp; date</p>
+                            </div>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="findCargoMatches()">Find Shared Containers</button>
+                        </div>
+                        <div class="split-workspace">
+                            <form id="cargoForm" class="grid-form" onsubmit="addCargo(event)">
+                                <div class="field-group full-span">
+                                    <label for="cargoBusiness">Business Name</label>
+                                    <input type="text" id="cargoBusiness" placeholder="Enter your business name" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="cargoPickup">Pickup</label>
+                                    <input type="text" id="cargoPickup" placeholder="Nashik" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="cargoDestination">Destination</label>
+                                    <input type="text" id="cargoDestination" placeholder="JNPA" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="cargoWeight">Weight (Tonnes)</label>
+                                    <input type="number" id="cargoWeight" placeholder="2.0" min="0.1" step="0.1" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="cargoDate">Shipment Date</label>
+                                    <input type="date" id="cargoDate" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="cargoType">Cargo Type</label>
+                                    <select id="cargoType" required>
+                                        <option value="">Select cargo type</option>
+                                        <option value="General">General Goods</option>
+                                        <option value="Food">Food Products</option>
+                                        <option value="Textiles">Textiles</option>
+                                        <option value="Electronics">Electronics</option>
+                                        <option value="Refrigerated">Refrigerated Goods</option>
+                                    </select>
+                                </div>
+                                <div class="field-group">
+                                    <label for="cargoHandling">Handling</label>
+                                    <select id="cargoHandling" required>
+                                        <option value="Standard">Standard</option>
+                                        <option value="Refrigerated">Refrigerated</option>
+                                    </select>
+                                </div>
+                                <div class="full-span">
+                                    <button type="submit" class="btn btn-primary btn-full">Post Container Space Request</button>
+                                </div>
+                            </form>
+                            <div>
+                                <div id="cargoList" style="margin-bottom:14px;"></div>
+                                <div id="matchResults"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- TAB 4: POST SHIPMENT & QUOTATION COMPARISON -->
                 <div id="connectTab-quotes" class="connect-tab-panel hidden">
                     <div class="split-workspace">
                         <div class="section-card">
@@ -1134,12 +1533,126 @@
                     <div class="section-card" style="margin-top:20px;">
                         <div class="card-header">
                             <div>
-                                <h3>Quotation Comparison Table</h3>
+                                <h3>Multi-Provider RFQ &amp; Side-by-Side Comparison</h3>
+                                <p class="card-subtitle">Broadcast 1 RFQ to multiple logistics partners, compare Lowest Cost &amp; Fastest Transit, and auto-create a confirmed booking (with optional ERP landed-cost sync)</p>
+                            </div>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="loadMultiRfqs()">Refresh Multi-RFQ</button>
+                        </div>
+                        <form id="connectMultiRfqForm" class="grid-form" style="margin-bottom:18px;" onsubmit="submitMultiRfq(event)">
+                            <div class="field-group">
+                                <label for="multiRfqErpOrder">Link ERP Sales Order (optional)</label>
+                                <select id="multiRfqErpOrder" onchange="prefillRfqFromErp()">
+                                    <option value="">Standalone RFQ (no ERP link)</option>
+                                </select>
+                            </div>
+                            <div class="field-group">
+                                <label for="multiRfqProject">Link CONNECT Project (optional)</label>
+                                <select id="multiRfqProject">
+                                    <option value="">None</option>
+                                </select>
+                            </div>
+                            <div class="field-group">
+                                <label for="multiRfqTitle">RFQ Title</label>
+                                <input type="text" id="multiRfqTitle" placeholder="Pune → JNPT Containerized Batch" required>
+                            </div>
+                            <div class="field-group">
+                                <label for="multiRfqOrigin">Origin</label>
+                                <input type="text" id="multiRfqOrigin" list="hubLocations" placeholder="Pune" required>
+                            </div>
+                            <div class="field-group">
+                                <label for="multiRfqDest">Destination</label>
+                                <input type="text" id="multiRfqDest" list="hubLocations" placeholder="JNPT" required>
+                            </div>
+                            <div class="field-group">
+                                <label for="multiRfqCargo">Cargo Type</label>
+                                <input type="text" id="multiRfqCargo" placeholder="Auto Components / Electrical" required>
+                            </div>
+                            <div class="field-group">
+                                <label for="multiRfqWeight">Weight (Tonnes)</label>
+                                <input type="number" id="multiRfqWeight" value="6.5" min="0.1" step="0.1" required>
+                            </div>
+                            <div class="field-group">
+                                <label for="multiRfqDate">Target Dispatch Date</label>
+                                <input type="date" id="multiRfqDate" value="2026-12-22" required>
+                            </div>
+                            <div class="field-group full-span">
+                                <label for="multiRfqNotes">Notes &amp; Compliance Requirements</label>
+                                <input type="text" id="multiRfqNotes" placeholder="GST invoice, port gate pass &amp; GPS seal required">
+                            </div>
+                            <div class="full-span">
+                                <button type="submit" class="btn btn-primary">Broadcast Multi-Provider RFQ (Auto-Invite Partners)</button>
+                            </div>
+                        </form>
+                        <div id="connectMultiRfqList"></div>
+                    </div>
+
+                    <div class="section-card" style="margin-top:20px;">
+                        <div class="card-header">
+                            <div>
+                                <h3>Direct Single-Partner Quotation Table</h3>
                                 <p class="card-subtitle">Compare directory rates, partner quotes, transit days, verification status, and award contracts</p>
                             </div>
                             <button type="button" class="btn btn-secondary btn-sm" onclick="loadConnectQuotes()">Refresh</button>
                         </div>
                         <div id="connectQuotesCompareWrap"></div>
+                    </div>
+                </div>
+
+                <!-- TAB 4: PROJECTS & MILESTONES -->
+                <div id="connectTab-projects" class="connect-tab-panel hidden">
+                    <div class="split-workspace">
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Launch Logistics Project</h3>
+                                    <p class="card-subtitle">Coordinate multi-partner milestones, deadlines, and budgets in one project workspace</p>
+                                </div>
+                            </div>
+                            <form id="connectProjectForm" class="grid-form" onsubmit="submitConnectProject(event)">
+                                <div class="field-group full-span">
+                                    <label for="projTitle">Project Title</label>
+                                    <input type="text" id="projTitle" placeholder="Q4 West Coast Switchgear Export" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="projOrigin">Origin Hub</label>
+                                    <input type="text" id="projOrigin" list="hubLocations" placeholder="Pune (Chakan)" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="projDest">Destination Hub / Port</label>
+                                    <input type="text" id="projDest" list="hubLocations" placeholder="JNPT Port / Mundra" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="projCargo">Cargo Description</label>
+                                    <input type="text" id="projCargo" placeholder="Industrial Switchgear Panels" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="projBudget">Approved Budget (₹)</label>
+                                    <input type="number" id="projBudget" value="95000" min="0" step="500" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="projDeadline">Target Completion</label>
+                                    <input type="date" id="projDeadline" value="2026-12-28" required>
+                                </div>
+                                <div class="field-group full-span">
+                                    <label for="projDesc">Scope &amp; Partner Assignment Note</label>
+                                    <input type="text" id="projDesc" placeholder="Factory haulage + Customs EDI + CFS stuffing">
+                                </div>
+                                <div class="full-span">
+                                    <button type="submit" class="btn btn-primary btn-full">Create Project &amp; Milestones</button>
+                                </div>
+                            </form>
+                        </div>
+
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Active Projects &amp; Milestone Tracking</h3>
+                                    <p class="card-subtitle">Update milestone status, assign customs/carrier partners, and log project expenses</p>
+                                </div>
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="loadConnectProjects()">Refresh</button>
+                            </div>
+                            <div id="connectProjectsList"></div>
+                        </div>
                     </div>
                 </div>
 
@@ -1270,49 +1783,348 @@
                     </div>
                 </div>
 
-            </section>
+                <!-- TAB 8: SHARED ACTIVITY DASHBOARD, ANALYTICS & ALERTS -->
+                <div id="connectTab-analytics" class="connect-tab-panel hidden">
+                    <div id="cocoSharedKpis" class="connect-stats-strip" style="margin-bottom:18px;"></div>
 
-            <!-- ================= LOOP LOAD (RETURN-LOAD CHAINING) ================= -->
-            <section id="loadloop" class="page-section hidden">
+                    <div class="split-workspace" style="margin-bottom:20px;">
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Upcoming Schedules &amp; Pending Approvals</h3>
+                                    <p class="card-subtitle">Live pickup windows, warehouse bays, and partner actions awaiting sign-off</p>
+                                </div>
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="loadCocoActivity()">Refresh Activity</button>
+                            </div>
+                            <div id="cocoUpcomingList"></div>
+                        </div>
 
-                <div class="page-hero">
-                    <div>
-                        <h1>LOOP LOAD — Return-Load Chaining</h1>
-                        <p>Chain return trips (e.g. Pune → JNPT → Bhiwandi → Pune) so trucks never run empty. Each leg has its own shipment, e-way bill, chat, tracking, and escrow.</p>
-                    </div>
-                    <button type="button" class="btn btn-secondary" onclick="loadLoopWorkspace()">
-                        Refresh Loop State
-                    </button>
-                </div>
-
-                <div class="loop-banner">
-                    <div>
-                        <strong style="font-family:var(--font-display); font-size:18px;">Configurable Matching Rules Active</strong>
-                        <p id="loopConfigBanner" style="color:#bfd0df; font-size:13px; margin-top:4px;">
-                            Max 50 km deadhead · Max 3 legs per loop · Ranked by least empty km, highest payout, least waiting
-                        </p>
-                    </div>
-                    <span id="loopRolePill" class="badge badge-teal">Workspace</span>
-                </div>
-
-                <!-- Loop Alerts -->
-                <div id="loopAlertsCard" class="section-card hidden">
-                    <div class="card-header">
-                        <div>
-                            <h3>Loop Alerts &amp; Delay Notifications</h3>
-                            <p class="card-subtitle">Downstream schedule checks, leg cancellations, and escrow updates</p>
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>CO&amp;CO Activity &amp; Operational Alerts</h3>
+                                    <p class="card-subtitle">Connection requests, task assignments, schedule changes &amp; conflict notifications</p>
+                                </div>
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="markAllCocoNotificationsRead()">Mark All Read</button>
+                            </div>
+                            <div id="cocoNotificationsFeed" style="margin-bottom:14px;"></div>
+                            <h4 style="font-family:var(--font-display); font-size:14px; margin-bottom:8px;">Recent Partnership Activity</h4>
+                            <div id="cocoRecentFeed"></div>
                         </div>
                     </div>
-                    <div id="loopAlertsList"></div>
-                </div>
 
-                <!-- Exporter Panel (Post Load + Flexible Window Discount) -->
-                <div id="exporterLoopPanel" class="hidden">
+                    <div id="connectAnalyticsKpis" class="connect-stats-strip" style="margin-bottom:18px;"></div>
+
                     <div class="split-workspace">
                         <div class="section-card">
                             <div class="card-header">
                                 <div>
-                                    <h3>Post Exporter Load</h3>
+                                    <h3>Performance Reports &amp; Partner Scorecards</h3>
+                                    <p class="card-subtitle">On-time delivery, quote variance, response speed &amp; top verified providers</p>
+                                </div>
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="loadConnectAnalytics()">Refresh</button>
+                            </div>
+                            <div id="connectPerfReports"></div>
+                        </div>
+
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Live Alerts &amp; Notifications</h3>
+                                    <p class="card-subtitle">RFQ responses, milestone delays, onboarding KYC &amp; booking confirmations</p>
+                                </div>
+                            </div>
+                            <div id="connectNotificationsList"></div>
+                        </div>
+                    </div>
+
+                    <div class="section-card" style="margin-top:20px;">
+                        <div class="card-header">
+                            <div>
+                                <h3>Stakeholder Role Capability Matrix</h3>
+                                <p class="card-subtitle">8 CONNECT ecosystem personas and permissions</p>
+                            </div>
+                        </div>
+                        <div id="connectRoleMatrix" class="provider-grid"></div>
+                    </div>
+                </div>
+
+            </section>
+
+            <!-- ================= LOOP LOAD (TRUCKLINK MSME + RETURN-LOAD CHAINING + ERP) ================= -->
+            <section id="loadloop" class="page-section hidden">
+
+                <div class="tl-brand-bar">
+                    <div>
+                        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:6px;">
+                            <span class="tl-yellow-badge">TRUCKLINK MSME</span>
+                            <span class="badge badge-teal">ZERO SURGE · ETHICAL PRICING</span>
+                        </div>
+                        <h1 id="tlHeroTitle" style="font-family:var(--font-display); font-size:24px; margin-bottom:4px;">
+                            LOOP LOAD — Live Truck Map, Shared Loads &amp; MSME ERP
+                        </h1>
+                        <p id="tlHeroSubtitle" style="color:#d1d5db; font-size:13.5px;">
+                            Book nearby trucks or share tonnage on the same route, chain return loads (Pune → JNPT → Bhiwandi → Pune), and manage GST billing &amp; orders.
+                        </p>
+                    </div>
+                    <div style="display:flex; flex-direction:column; align-items:flex-end; gap:8px;">
+                        <div class="tl-lang-bar" role="group" aria-label="Select display language">
+                            <button type="button" class="tl-lang-btn active" data-site-lang="en" data-lang="en" onclick="setSiteLanguage('en', this)">English</button>
+                            <button type="button" class="tl-lang-btn" data-site-lang="hi" data-lang="hi" onclick="setSiteLanguage('hi', this)">हिंदी</button>
+                            <button type="button" class="tl-lang-btn" data-site-lang="mr" data-lang="mr" onclick="setSiteLanguage('mr', this)">मराठी</button>
+                        </div>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="refreshAllLoopAndTruckLink()">
+                            Refresh Live Feed
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Highlighted MSME Benefits -->
+                <div class="tl-benefits-strip">
+                    <div class="tl-benefit-card">
+                        <strong id="tlBen1Title">Lower Cost via Load Sharing</strong>
+                        <span id="tlBen1Sub">Share partial truck space &amp; cut empty return legs.</span>
+                    </div>
+                    <div class="tl-benefit-card">
+                        <strong id="tlBen2Title">Pay Only for Your Tons</strong>
+                        <span id="tlBen2Sub">Tonnage &amp; material-based pricing, overload blocked.</span>
+                    </div>
+                    <div class="tl-benefit-card">
+                        <strong id="tlBen3Title">Ethical &amp; Fair Guardrails</strong>
+                        <span id="tlBen3Sub">No surge exploitation, route price cap &amp; driver guarantee.</span>
+                    </div>
+                    <div class="tl-benefit-card">
+                        <strong id="tlBen4Title">Transport + Billing + ERP</strong>
+                        <span id="tlBen4Sub">GST invoice, E-Way bill, LR/Bilty, UPI &amp; orders in one place.</span>
+                    </div>
+                </div>
+
+                <!-- LOOP LOAD Sub-Tabs -->
+                <div class="connect-tabs" role="tablist" aria-label="Loop Load and TruckLink sections" style="margin-bottom:18px;">
+                    <button type="button" class="connect-tab active" data-loop-tab="map" onclick="switchLoopTab('map', this)">
+                        Live Map &amp; Truck Booking
+                    </button>
+                    <button type="button" class="connect-tab" data-loop-tab="collab" onclick="switchLoopTab('collab', this)">
+                        Mode A &amp; B: Smart Cargo Collab
+                    </button>
+                    <button type="button" class="connect-tab" data-loop-tab="chain" onclick="switchLoopTab('chain', this)">
+                        Return-Load Chaining (Loop)
+                    </button>
+                    <button type="button" class="connect-tab" data-loop-tab="erp" onclick="switchLoopTab('erp', this)">
+                        MSME ERP, Billing &amp; Reports
+                    </button>
+                </div>
+
+                <!-- =========================================================
+                     SUB-TAB 1: TRUCKLINK LIVE MAP BOOKING & OTP / e-POD
+                     ========================================================= -->
+                <div id="loopTab-map" class="loop-tab-panel">
+                    <div class="tl-map-shell">
+                        <div class="tl-map-top-controls">
+                            <div class="tl-address-card">
+                                <button type="button" class="btn btn-ghost btn-sm" title="Reset map view" onclick="resetTruckLinkMap()">←</button>
+                                <span class="tl-pin-dot is-pickup" aria-hidden="true"></span>
+                                <div style="min-width:0;">
+                                    <div style="font-size:10px; font-weight:700; color:#16a34a; letter-spacing:0.06em;">PICKUP / पिकअप</div>
+                                    <input type="text" id="tlPickupAddress" class="control-input" value="Wing-E1, E/1, Malad West, Mumbai" style="padding:4px 8px; font-size:12.5px; margin-top:2px;" onchange="refreshTruckLinkMap()">
+                                </div>
+                            </div>
+
+                            <div class="tl-address-card">
+                                <span class="tl-pin-dot is-drop" aria-hidden="true"></span>
+                                <div style="min-width:0;">
+                                    <div style="font-size:10px; font-weight:700; color:#dc2626; letter-spacing:0.06em;">DROP / ड्रॉप</div>
+                                    <input type="text" id="tlDropAddress" class="control-input" value="Bhiwandi Logistics Park, Thane" style="padding:4px 8px; font-size:12.5px; margin-top:2px;" onchange="refreshTruckLinkMap()">
+                                </div>
+                            </div>
+
+                            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                                <button type="button" id="tlModeIntraBtn" class="btn btn-primary btn-sm" onclick="setTruckLinkRouteMode('intracity')">Intra-City (Malad)</button>
+                                <button type="button" id="tlModeInterBtn" class="btn btn-secondary btn-sm" onclick="setTruckLinkRouteMode('intercity')">Intercity (Mumbai → Pune)</button>
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="locateUserOnTruckLinkMap()">◎ Locate Me</button>
+                            </div>
+                        </div>
+
+                        <div id="tlMapViewport" class="tl-map-viewport">
+                            <div id="tlLeafletMap" class="tl-leaflet-map"></div>
+                            <div id="tlSvgMapFallback" class="tl-svg-fallback hidden"></div>
+                        </div>
+
+                        <div class="tl-bottom-sheet">
+                            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                                <span id="tlMapSummaryLabel" class="mono" style="font-size:13px; font-weight:600;">
+                                    Route: 28.5 km · 6 Verified Trucks Near Pickup
+                                </span>
+                                <div id="tlStopsPills" style="display:flex; gap:6px; flex-wrap:wrap;"></div>
+                            </div>
+                            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                                <input type="text" id="tlNewStopInput" class="control-input" placeholder="Optional stop (e.g. Thane / Lonavala)" style="width:230px; padding:7px 10px;">
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="addTruckLinkStop()">+ Add Stop</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="split-workspace">
+                        <!-- Booking Configuration Form -->
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3 id="tlBookFormTitle">Cargo Details &amp; Booking Mode</h3>
+                                    <p class="card-subtitle">Tonnage, material compliance, and Shared Load vs Full Truck selection</p>
+                                </div>
+                                <span class="tl-yellow-badge">Ethical Pricing</span>
+                            </div>
+
+                            <div class="grid-form">
+                                <div class="field-group">
+                                    <label for="tlMaterialType">Material Type</label>
+                                    <select id="tlMaterialType" onchange="onTruckLinkMaterialChange()">
+                                        <option value="Construction Material">Construction Material</option>
+                                        <option value="Steel / Metal">Steel / Metal</option>
+                                        <option value="Textiles" selected>Textiles</option>
+                                        <option value="FMCG / Food">FMCG / Food</option>
+                                        <option value="Electronics">Electronics</option>
+                                        <option value="Machinery">Machinery</option>
+                                        <option value="Chemicals">Chemicals (Hazardous)</option>
+                                        <option value="Agri Produce">Agri Produce</option>
+                                        <option value="Furniture">Furniture</option>
+                                        <option value="Other">Other</option>
+                                    </select>
+                                </div>
+
+                                <div class="field-group">
+                                    <label for="tlWeightValue">Weight</label>
+                                    <div style="display:flex; gap:6px;">
+                                        <input type="number" id="tlWeightValue" value="1.5" min="0.1" step="0.1" oninput="refreshTruckLinkMap()">
+                                        <select id="tlWeightUnit" style="width:92px;" onchange="refreshTruckLinkMap()">
+                                            <option value="tons" selected>Tons</option>
+                                            <option value="kg">Kg</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div class="field-group">
+                                    <label for="tlDimensions">Dimensions / Volume (optional)</label>
+                                    <input type="text" id="tlDimensions" placeholder="e.g. 6x4x4 ft / 4.5 cbm">
+                                </div>
+
+                                <div class="field-group">
+                                    <label for="tlBookingMode">Booking Mode (Mode A / Mode B)</label>
+                                    <select id="tlBookingMode" onchange="refreshTruckLinkMap()">
+                                        <option value="shared" selected>Mode B — Shared Cargo Booking (Pay per Ton)</option>
+                                        <option value="full">Mode A — Full Truck Booking (Dedicated)</option>
+                                    </select>
+                                </div>
+
+                                <div class="field-group full-span">
+                                    <label for="tlPaymentMethod">Payment Mode (MSME Auto-Reconciliation)</label>
+                                    <select id="tlPaymentMethod">
+                                        <option value="UPI">UPI Instant</option>
+                                        <option value="MSME Wallet">MSME Wallet</option>
+                                        <option value="Credit Net-15">MSME Credit (Net-15)</option>
+                                    </select>
+                                </div>
+
+                                <div id="tlHazmatNotice" class="full-span tl-hazmat-banner hidden">
+                                    <strong>Hazardous Material Flagged (Chemicals):</strong> Only HAZMAT-permitted trucks can carry this cargo.
+                                    <label style="display:flex; align-items:center; gap:8px; margin-top:8px; cursor:pointer;">
+                                        <input type="checkbox" id="tlHazmatDeclared" style="width:auto;">
+                                        <span>I confirm MSDS &amp; hazardous safety packaging compliance.</span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Available Verified Trucks + Fair-Price Breakdown -->
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3 id="tlTrucksTitle">Nearby Verified Trucks</h3>
+                                    <p class="card-subtitle">Transparent per-ton &amp; per-km breakdown before booking (KYC, RC, Insurance verified)</p>
+                                </div>
+                            </div>
+                            <div id="tlTrucksList"></div>
+                        </div>
+                    </div>
+
+                    <!-- Active TruckLink Bookings (OTP + e-POD + Disputes) -->
+                    <div class="two-col-grid" style="margin-top:20px;">
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Active Bookings — OTP &amp; e-POD</h3>
+                                    <p class="card-subtitle">Verify Pickup &amp; Drop OTPs and capture digital Proof of Delivery</p>
+                                </div>
+                            </div>
+                            <div id="tlBookingsList"></div>
+                        </div>
+
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Ethical Grievance &amp; Dispute Resolution</h3>
+                                    <p class="card-subtitle">Report overcharging, weight disputes, or unfair cancellation issues</p>
+                                </div>
+                            </div>
+                            <form id="tlDisputeForm" class="grid-form" onsubmit="submitTruckLinkDispute(event)" style="margin-bottom:14px;">
+                                <div class="field-group">
+                                    <label for="tlDisputeCategory">Category</label>
+                                    <select id="tlDisputeCategory">
+                                        <option value="Fair Billing / Rate">Fair Billing / Rate</option>
+                                        <option value="Driver / Vehicle Compliance">Driver / Vehicle Compliance</option>
+                                        <option value="Damage / Shortage">Damage / Shortage</option>
+                                        <option value="Driver Payout Guarantee">Driver Payout Guarantee</option>
+                                    </select>
+                                </div>
+                                <div class="field-group">
+                                    <label for="tlDisputeBookingId">Booking ID (optional)</label>
+                                    <input type="number" id="tlDisputeBookingId" min="1" placeholder="e.g. 1">
+                                </div>
+                                <div class="field-group full-span">
+                                    <label for="tlDisputeDesc">Issue Details</label>
+                                    <input type="text" id="tlDisputeDesc" placeholder="Describe the billing or transit issue..." required>
+                                </div>
+                                <div class="full-span">
+                                    <button type="submit" class="btn btn-secondary btn-sm">Submit Grievance</button>
+                                </div>
+                            </form>
+                            <div id="tlDisputesList"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- =========================================================
+                     SUB-TAB 2: RETURN-LOAD CHAINING (EXISTING LOOP LOAD)
+                     ========================================================= -->
+                <div id="loopTab-chain" class="loop-tab-panel hidden">
+                    <div class="loop-banner">
+                        <div>
+                            <strong style="font-family:var(--font-display); font-size:18px;">Configurable Matching Rules Active</strong>
+                            <p id="loopConfigBanner" style="color:#bfd0df; font-size:13px; margin-top:4px;">
+                                Max 50 km deadhead · Max 3 legs per loop · Ranked by least empty km, highest payout, least waiting
+                            </p>
+                        </div>
+                        <span id="loopRolePill" class="badge badge-teal">Workspace</span>
+                    </div>
+
+                    <!-- Loop Alerts -->
+                    <div id="loopAlertsCard" class="section-card hidden">
+                        <div class="card-header">
+                            <div>
+                                <h3>Loop Alerts &amp; Delay Notifications</h3>
+                                <p class="card-subtitle">Downstream schedule checks, leg cancellations, and escrow updates</p>
+                            </div>
+                        </div>
+                        <div id="loopAlertsList"></div>
+                    </div>
+
+                    <!-- Exporter Panel (Post Load + Flexible Window Discount) -->
+                    <div id="exporterLoopPanel" class="hidden">
+                        <div class="split-workspace">
+                            <div class="section-card">
+                                <div class="card-header">
+                                    <div>
+                                        <h3>Post Exporter Load</h3>
                                     <p class="card-subtitle">Mark your pickup window flexible to unlock discounted loop rates</p>
                                 </div>
                             </div>
@@ -1458,202 +2270,371 @@
                     <div id="loopChainsList"></div>
                 </div>
 
-                <!-- Replacement Picker (when a leg is cancelled) -->
-                <div id="loopReplacementPanel" class="section-card urgent-card hidden">
-                    <div class="card-header">
-                        <div>
-                            <h3>Replacement Load Candidates</h3>
-                            <p class="card-subtitle">Other legs remained active — select a replacement load for the cancelled slot</p>
-                        </div>
-                        <button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('loopReplacementPanel').classList.add('hidden')">Dismiss</button>
-                    </div>
-                    <div id="loopReplacementList"></div>
-                </div>
-
-            </section>
-
-            <!-- ================= COORDINATE ================= -->
-            <section id="coordinate" class="page-section hidden">
-                <div class="page-hero">
-                    <div>
-                        <h1>Shipment Coordination</h1>
-                        <p>Create shipments, update live transit statuses, and manage partner quotation lifecycles.</p>
-                    </div>
-                </div>
-
-                <div class="section-card">
-                    <div class="card-header">
-                        <div>
-                            <h3>Dispatch New Shipment</h3>
-                            <p class="card-subtitle">Log goods, transport medium, corridor distance, and automatic ₹/km rate</p>
-                        </div>
-                    </div>
-                    <form id="createShipmentForm" class="grid-form" onsubmit="createShipment(event)">
-                        <div class="field-group">
-                            <label for="newShipmentRoute">Route</label>
-                            <input type="text" id="newShipmentRoute" placeholder="Nashik → JNPA" required>
-                        </div>
-
-                        <div class="field-group">
-                            <label for="newShipmentPartner">Logistics Partner</label>
-                            <input type="text" id="newShipmentPartner" placeholder="Western Transport Services">
-                        </div>
-
-                        <div class="field-group">
-                            <label for="newShipmentGoods">Goods Type</label>
-                            <select id="newShipmentGoods">
-                                <option value="General Goods">General Goods</option>
-                                <option value="Food Products">Food Products</option>
-                                <option value="Textiles">Textiles</option>
-                                <option value="Electronics">Electronics</option>
-                                <option value="Refrigerated Goods">Refrigerated Goods</option>
-                                <option value="Industrial Machinery">Industrial Machinery</option>
-                            </select>
-                        </div>
-
-                        <div class="field-group">
-                            <label for="newShipmentMedium">Transport Medium</label>
-                            <select id="newShipmentMedium">
-                                <option value="Road">Road</option>
-                                <option value="Rail">Rail</option>
-                                <option value="Sea">Sea</option>
-                                <option value="Air">Air</option>
-                            </select>
-                        </div>
-
-                        <div class="field-group">
-                            <label for="newShipmentDistance">Distance (km)</label>
-                            <input type="number" id="newShipmentDistance" min="1" step="1" value="195" required>
-                        </div>
-
-                        <div class="field-group">
-                            <label for="newShipmentStatus">Initial Status</label>
-                            <select id="newShipmentStatus">
-                                <option value="Pending">Pending</option>
-                                <option value="Processing">Processing</option>
-                                <option value="In Transit">In Transit</option>
-                                <option value="Delivered">Delivered</option>
-                            </select>
-                        </div>
-
-                        <div class="full-span">
-                            <button type="submit" class="btn btn-primary">Create Shipment</button>
-                        </div>
-                    </form>
-                </div>
-
-                <div class="two-col-grid">
-                    <div class="section-card">
+                    <!-- Replacement Picker (when a leg is cancelled) -->
+                    <div id="loopReplacementPanel" class="section-card urgent-card hidden">
                         <div class="card-header">
                             <div>
-                                <h3>Active &amp; Past Shipments</h3>
-                                <p class="card-subtitle">Change status inline to update telemetry</p>
+                                <h3>Replacement Load Candidates</h3>
+                                <p class="card-subtitle">Other legs remained active — select a replacement load for the cancelled slot</p>
                             </div>
+                            <button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('loopReplacementPanel').classList.add('hidden')">Dismiss</button>
                         </div>
-                        <div id="coordinateShipmentsList"></div>
-                    </div>
-
-                    <div class="section-card">
-                        <div class="card-header">
-                            <div>
-                                <h3>Quotation Requests</h3>
-                                <p class="card-subtitle">Accept, quote, or cancel partner requests</p>
-                            </div>
-                        </div>
-                        <div id="coordinateQuotationsList"></div>
+                        <div id="loopReplacementList"></div>
                     </div>
                 </div>
 
-                <!-- Preserved Container Space Sharing (separate from Return-Load Chaining) -->
-                <div class="section-card">
-                    <div class="card-header">
-                        <div>
-                            <h3>Container Space Sharing (Co-Shipper Pooling)</h3>
-                            <p class="card-subtitle">Share container space with multiple exporters on the same route &amp; date</p>
+                <!-- =========================================================
+                     SUB-TAB 3: LIGHTWEIGHT MSME ERP, BILLING & REPORTS
+                     ========================================================= -->
+                <div id="loopTab-erp" class="loop-tab-panel hidden">
+                    <div class="stats">
+                        <div class="stat-card">
+                            <div class="stat-top"><span class="stat-label">Monthly Logistics Expense</span></div>
+                            <h2 id="erpMonthlyExpense">₹0</h2>
+                            <div class="stat-sub">TRUCKLINK + LOOP</div>
                         </div>
-                        <button type="button" class="btn btn-secondary btn-sm" onclick="findCargoMatches()">Find Shared Containers</button>
+                        <div class="stat-card accent-navy">
+                            <div class="stat-top"><span class="stat-label">Cost per Ton</span></div>
+                            <h2 id="erpCostPerTon">₹0</h2>
+                            <div class="stat-sub">TONNAGE EFFICIENCY</div>
+                        </div>
+                        <div class="stat-card accent-signal">
+                            <div class="stat-top"><span class="stat-label">Cost per Km</span></div>
+                            <h2 id="erpCostPerKm">₹0</h2>
+                            <div class="stat-sub">CORRIDOR RATE</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-top"><span class="stat-label">On-Time Delivery</span></div>
+                            <h2 id="erpOnTimePct">100%</h2>
+                            <div class="stat-sub" id="erpTonnesSub">0 T SHIPPED</div>
+                        </div>
                     </div>
+
+                    <div class="section-card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+                        <div>
+                            <h3>MSME Logistics Reports &amp; Export</h3>
+                            <p class="card-subtitle">Export orders, GST invoices, and cost-per-ton analytics</p>
+                        </div>
+                        <div class="hero-actions">
+                            <button type="button" class="btn btn-primary btn-sm" onclick="exportErpCsv()">Export Excel (CSV)</button>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="window.print()">Print / Save PDF</button>
+                        </div>
+                    </div>
+
+                    <div class="two-col-grid">
+                        <!-- Orders & Inventory -->
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Sales Orders &amp; Inventory</h3>
+                                    <p class="card-subtitle">Create a sales order and dispatch it directly as a shipment</p>
+                                </div>
+                            </div>
+                            <form id="erpOrderForm" class="grid-form" onsubmit="submitErpOrder(event)" style="margin-bottom:14px;">
+                                <div class="field-group">
+                                    <label for="erpOrdCustomer">Customer Name</label>
+                                    <input type="text" id="erpOrdCustomer" placeholder="Sahyadri Traders" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="erpOrdSku">Inventory SKU</label>
+                                    <input type="text" id="erpOrdSku" value="SKU-IND-01" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="erpOrdMaterial">Material</label>
+                                    <select id="erpOrdMaterial">
+                                        <option value="Steel / Metal">Steel / Metal</option>
+                                        <option value="Textiles">Textiles</option>
+                                        <option value="FMCG / Food">FMCG / Food</option>
+                                        <option value="Electronics">Electronics</option>
+                                        <option value="Machinery">Machinery</option>
+                                    </select>
+                                </div>
+                                <div class="field-group">
+                                    <label for="erpOrdWeight">Weight (Tonnes)</label>
+                                    <input type="number" id="erpOrdWeight" value="2.0" min="0.1" step="0.1" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="erpOrdPickup">Pickup Address</label>
+                                    <input type="text" id="erpOrdPickup" value="Wing-E1, E/1, Malad West, Mumbai" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="erpOrdDrop">Drop Address</label>
+                                    <input type="text" id="erpOrdDrop" value="MIDC Chakan, Pune" required>
+                                </div>
+                                <div class="full-span">
+                                    <button type="submit" class="btn btn-primary btn-sm">Add Sales Order</button>
+                                </div>
+                            </form>
+                            <div id="erpOrdersList"></div>
+                        </div>
+
+                        <!-- Customer & Supplier Directory -->
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Customer &amp; Supplier Directory</h3>
+                                    <p class="card-subtitle">Saved MSME addresses — 1-click apply to map pickup/drop</p>
+                                </div>
+                            </div>
+                            <form id="erpContactForm" class="grid-form" onsubmit="submitErpContact(event)" style="margin-bottom:14px;">
+                                <div class="field-group">
+                                    <label for="erpContName">Business Name</label>
+                                    <input type="text" id="erpContName" placeholder="Bharat Hardware Works" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="erpContType">Type</label>
+                                    <select id="erpContType">
+                                        <option value="Customer">Customer</option>
+                                        <option value="Supplier">Supplier</option>
+                                    </select>
+                                </div>
+                                <div class="field-group">
+                                    <label for="erpContGstin">GSTIN</label>
+                                    <input type="text" id="erpContGstin" placeholder="27AABCB1234F1Z9">
+                                </div>
+                                <div class="field-group">
+                                    <label for="erpContCity">City</label>
+                                    <input type="text" id="erpContCity" placeholder="Pune" required>
+                                </div>
+                                <div class="field-group full-span">
+                                    <label for="erpContAddress">Full Address</label>
+                                    <input type="text" id="erpContAddress" placeholder="Plot 12, MIDC Bhosari, Pune" required>
+                                </div>
+                                <div class="full-span">
+                                    <button type="submit" class="btn btn-secondary btn-sm">Save Address</button>
+                                </div>
+                            </form>
+                            <div id="erpContactsList"></div>
+                        </div>
+                    </div>
+
+                    <div class="two-col-grid" style="margin-top:20px;">
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>GST Invoices, E-Way Bills, LR / Bilty &amp; Challan</h3>
+                                    <p class="card-subtitle">Auto-generated compliance billing on every booking</p>
+                                </div>
+                            </div>
+                            <div id="erpInvoicesList"></div>
+                        </div>
+
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Payments &amp; Auto-Reconciliation</h3>
+                                    <p class="card-subtitle">UPI, MSME Wallet &amp; Credit Net-15 settlements</p>
+                                </div>
+                            </div>
+                            <div id="erpPaymentsList"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- =========================================================
+                     SUB-TAB 4: MODE A & MODE B SMART CARGO & MULTI-TRANSPORT COLLAB
+                     ========================================================= -->
+                <div id="loopTab-collab" class="loop-tab-panel hidden">
                     <div class="split-workspace">
-                        <form id="cargoForm" class="grid-form" onsubmit="addCargo(event)">
-                            <div class="field-group full-span">
-                                <label for="cargoBusiness">Business Name</label>
-                                <input type="text" id="cargoBusiness" placeholder="Enter your business name" required>
+                        <!-- Mode A: Company A uploads truck + extra space -->
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Mode A — Full Truck &amp; Surplus Space (Company A)</h3>
+                                    <p class="card-subtitle">Transport Company A publishes partially loaded truck capacity for collaboration</p>
+                                </div>
+                                <span class="tl-yellow-badge">Mode A</span>
                             </div>
-                            <div class="field-group">
-                                <label for="cargoPickup">Pickup</label>
-                                <input type="text" id="cargoPickup" placeholder="Nashik" required>
+
+                            <form id="collabTruckForm" class="grid-form" onsubmit="submitCollabTruck(event)">
+                                <div class="field-group">
+                                    <label for="collabCompanyName">Transport Company A</label>
+                                    <input type="text" id="collabCompanyName" placeholder="Western Transport Co." required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="collabTruckCode">Truck Number</label>
+                                    <input type="text" id="collabTruckCode" placeholder="MH-04-WT-8821" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="collabVehicleType">Vehicle Type</label>
+                                    <select id="collabVehicleType">
+                                        <option value="14ft Eicher">14ft Eicher</option>
+                                        <option value="19ft Container">19ft Container</option>
+                                        <option value="32ft Container">32ft Container</option>
+                                        <option value="Pickup 8ft">Pickup 8ft</option>
+                                    </select>
+                                </div>
+                                <div class="field-group">
+                                    <label for="collabRatePerTon">Rate per Ton (₹)</label>
+                                    <input type="number" id="collabRatePerTon" value="2000" min="500" step="50" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="collabTotalCap">Total Truck Capacity (t)</label>
+                                    <input type="number" id="collabTotalCap" value="7.0" min="0.5" step="0.5" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="collabOccupied">Already Loaded (t)</label>
+                                    <input type="number" id="collabOccupied" value="2.5" min="0" step="0.5" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="collabCurLoc">Current Location</label>
+                                    <input type="text" id="collabCurLoc" list="hubLocations" value="Mumbai" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="collabDest">Destination</label>
+                                    <input type="text" id="collabDest" list="hubLocations" value="Pune" required>
+                                </div>
+                                <div class="field-group full-span">
+                                    <label for="collabRoute">Full Corridor Route</label>
+                                    <input type="text" id="collabRoute" placeholder="Mumbai → Panvel → Pune" value="Mumbai → Panvel → Pune">
+                                </div>
+                                <div class="full-span">
+                                    <button type="submit" class="btn btn-primary btn-full">Publish Mode A Truck Space</button>
+                                </div>
+                            </form>
+                        </div>
+
+                        <!-- Mode B: Company B uploads smaller cargo & auto-matches -->
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Mode B — Shared Cargo Booking (Company B)</h3>
+                                    <p class="card-subtitle">Company B uploads cargo details to share Company A's available truck space</p>
+                                </div>
+                                <span class="badge badge-teal">Mode B</span>
                             </div>
-                            <div class="field-group">
-                                <label for="cargoDestination">Destination</label>
-                                <input type="text" id="cargoDestination" placeholder="JNPA" required>
+
+                            <form id="collabMatchForm" class="grid-form" onsubmit="findCollabMatches(event)">
+                                <div class="field-group">
+                                    <label for="collabBName">Company B / MSME Name</label>
+                                    <input type="text" id="collabBName" placeholder="Mehta Agro Exports" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="collabMatType">Material Type</label>
+                                    <select id="collabMatType">
+                                        <option value="Textiles">Textiles</option>
+                                        <option value="Steel / Metal">Steel / Metal</option>
+                                        <option value="FMCG / Food">FMCG / Food</option>
+                                        <option value="Electronics">Electronics</option>
+                                        <option value="Machinery">Machinery</option>
+                                        <option value="Construction Material">Construction Material</option>
+                                    </select>
+                                </div>
+                                <div class="field-group">
+                                    <label for="collabQty">Cargo Quantity (Tonnes)</label>
+                                    <input type="number" id="collabQty" value="1.5" min="0.1" step="0.1" required>
+                                </div>
+                                <div class="field-group">
+                                    <label for="collabPickup">Pickup Location</label>
+                                    <input type="text" id="collabPickup" list="hubLocations" value="Mumbai" required>
+                                </div>
+                                <div class="field-group full-span">
+                                    <label for="collabDropDest">Delivery Destination</label>
+                                    <input type="text" id="collabDropDest" list="hubLocations" value="Pune" required>
+                                </div>
+                                <div class="full-span">
+                                    <button type="submit" class="btn btn-primary btn-full">Identify Suitable Transport Options</button>
+                                </div>
+                            </form>
+
+                            <div id="collabMatchesList" style="margin-top:16px;"></div>
+                        </div>
+                    </div>
+
+                    <div class="two-col-grid" style="margin-top:20px;">
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Mode A Trucks with Available Space</h3>
+                                    <p class="card-subtitle">Live surplus capacity published by partner transport companies</p>
+                                </div>
                             </div>
-                            <div class="field-group">
-                                <label for="cargoWeight">Weight (Tonnes)</label>
-                                <input type="number" id="cargoWeight" placeholder="2.0" min="0.1" step="0.1" required>
+                            <div id="collabTrucksList"></div>
+                        </div>
+
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Combined Multi-Transport Cargo &amp; Tracking</h3>
+                                    <p class="card-subtitle">Coordinated shipments, booking confirmations &amp; delivery updates</p>
+                                </div>
                             </div>
-                            <div class="field-group">
-                                <label for="cargoDate">Shipment Date</label>
-                                <input type="date" id="cargoDate" required>
-                            </div>
-                            <div class="field-group">
-                                <label for="cargoType">Cargo Type</label>
-                                <select id="cargoType" required>
-                                    <option value="">Select cargo type</option>
-                                    <option value="General">General Goods</option>
-                                    <option value="Food">Food Products</option>
-                                    <option value="Textiles">Textiles</option>
-                                    <option value="Electronics">Electronics</option>
-                                    <option value="Refrigerated">Refrigerated Goods</option>
-                                </select>
-                            </div>
-                            <div class="field-group">
-                                <label for="cargoHandling">Handling</label>
-                                <select id="cargoHandling" required>
-                                    <option value="Standard">Standard</option>
-                                    <option value="Refrigerated">Refrigerated</option>
-                                </select>
-                            </div>
-                            <div class="full-span">
-                                <button type="submit" class="btn btn-primary btn-full">Post Container Space Request</button>
-                            </div>
-                        </form>
-                        <div>
-                            <div id="cargoList" style="margin-bottom:14px;"></div>
-                            <div id="matchResults"></div>
+                            <div id="collabBookingsList"></div>
                         </div>
                     </div>
                 </div>
+
             </section>
 
             <!-- ================= ROUTERESCUE ================= -->
             <section id="routerescue" class="page-section hidden">
                 <div class="page-hero">
                     <div>
-                        <h1>ROUTERESCUE</h1>
-                        <p>Escalate transit delays, link impacted shipments, and get alternative carrier recommendations.</p>
+                        <h1>ROUTERESCUE — Operations Control</h1>
+                        <p>Live disruption command deck: detect impacted shipments, evaluate smart relief carriers, confirm rescues, and monitor corridors on the map.</p>
+                    </div>
+                    <div class="hero-actions">
+                        <span id="rrCriticalPill" class="badge badge-danger hidden">0 Critical Alerts</span>
+                        <button type="button" class="btn btn-secondary" onclick="markAllDisruptionNotificationsRead()">Mark Alerts Read</button>
+                        <button type="button" class="btn btn-primary" onclick="loadDisruptions()">Refresh Deck</button>
                     </div>
                 </div>
 
-                <div class="split-workspace">
+                <!-- Critical Incident Banner -->
+                <div id="rrCriticalBanner" class="rr-critical-banner hidden"></div>
+
+                <!-- Disruption Analytics KPIs -->
+                <div class="stats" id="rrAnalyticsStrip">
+                    <div class="stat-card">
+                        <div class="stat-top"><span class="stat-label">Active Disruptions</span></div>
+                        <div class="stat-value" id="rrStatActive">0</div>
+                        <div class="stat-note" id="rrStatCriticalNote">0 Critical · 0 High severity</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-top"><span class="stat-label">Affected Shipments</span></div>
+                        <div class="stat-value" id="rrStatAffected">0</div>
+                        <div class="stat-note">Linked &amp; corridor deliveries impacted</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-top"><span class="stat-label">Resolved Incidents</span></div>
+                        <div class="stat-value" id="rrStatResolved">0</div>
+                        <div class="stat-note" id="rrStatAssignedNote">0 rescues assigned total</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-top"><span class="stat-label">Avg Resolution Time</span></div>
+                        <div class="stat-value" id="rrStatAvgRes">—</div>
+                        <div class="stat-note">Mean report-to-clearance time</div>
+                    </div>
+                </div>
+
+                <!-- Split Workspace: Report Disruption + Live Disruption Corridor Map -->
+                <div class="split-workspace" style="margin-bottom:20px;">
                     <div class="section-card urgent-card">
                         <div class="card-header">
                             <div>
-                                <h3>Report Disruption</h3>
-                                <p class="card-subtitle">Flag delays immediately to receive a rescue partner assignment</p>
+                                <h3>Report Disruption &amp; Impact</h3>
+                                <p class="card-subtitle">Link an active shipment to scan impacted deliveries and score standby carriers</p>
                             </div>
                             <span class="badge badge-danger">Incident Triage</span>
                         </div>
                         <form id="disruptionForm" class="grid-form" onsubmit="reportDisruption(event)">
                             <div class="field-group full-span">
                                 <label for="disruptionShipmentId">Affected Shipment</label>
-                                <select id="disruptionShipmentId">
+                                <select id="disruptionShipmentId" onchange="prefillDisruptionFromShipment()">
                                     <option value="">Optional: Link an existing shipment</option>
                                 </select>
                             </div>
 
+                            <div id="rrSelectedShipmentInfo" class="field-group full-span hidden"></div>
+
                             <div class="field-group">
-                                <label for="disruptionRoute">Route</label>
-                                <input type="text" id="disruptionRoute" placeholder="Mumbai → Delhi" required>
+                                <label for="disruptionRoute">Corridor / Route</label>
+                                <input type="text" id="disruptionRoute" list="hubLocations" placeholder="Mumbai → Delhi" required>
+                            </div>
+
+                            <div class="field-group">
+                                <label for="disruptionLocation">Disruption Point / Hub</label>
+                                <input type="text" id="disruptionLocation" list="hubLocations" placeholder="Igatpuri / Kolhapur / Vadodara">
                             </div>
 
                             <div class="field-group">
@@ -1666,13 +2647,13 @@
                                 </select>
                             </div>
 
-                            <div class="field-group full-span">
+                            <div class="field-group">
                                 <label for="disruptionIssue">Issue Summary</label>
-                                <input type="text" id="disruptionIssue" placeholder="Highway delay / vehicle breakdown" required>
+                                <input type="text" id="disruptionIssue" placeholder="Highway delay / axle fault / weather hold" required>
                             </div>
 
                             <div class="full-span">
-                                <button type="submit" class="btn btn-signal btn-full">Report Disruption &amp; Assign Rescue</button>
+                                <button type="submit" class="btn btn-signal btn-full">Escalate Disruption &amp; Match Carriers</button>
                             </div>
                         </form>
                     </div>
@@ -1680,12 +2661,81 @@
                     <div class="section-card">
                         <div class="card-header">
                             <div>
-                                <h3>Disruption Log</h3>
-                                <p class="card-subtitle">Active incidents and recommended standby carriers</p>
+                                <h3>Disruption Corridor Map</h3>
+                                <p id="rrMapStatusSub" class="card-subtitle">Affected corridors and disruption waypoints across India hubs</p>
+                            </div>
+                            <div style="display:flex; gap:8px; align-items:center;">
+                                <select id="rrMapFilter" class="rr-compact-select" onchange="renderDisruptionMap()" aria-label="Map filter">
+                                    <option value="active">Active Corridors Only</option>
+                                    <option value="all">All Incidents</option>
+                                </select>
                             </div>
                         </div>
-                        <div id="disruptionList"></div>
+                        <div id="rrMapWrapper" class="rr-map-container">
+                            <div id="rrLeafletMap" class="rr-leaflet-canvas"></div>
+                            <div id="rrSvgFallbackMap" class="rr-svg-fallback hidden"></div>
+                        </div>
+                        <div class="rr-map-legend">
+                            <span><i class="rr-dot is-critical"></i> Critical</span>
+                            <span><i class="rr-dot is-high"></i> High</span>
+                            <span><i class="rr-dot is-medium"></i> Medium</span>
+                            <span><i class="rr-dot is-resolved"></i> Low / Resolved</span>
+                        </div>
                     </div>
+                </div>
+
+                <!-- Notifications & Operator Alerts Strip -->
+                <div class="section-card" style="margin-bottom:20px;">
+                    <div class="card-header">
+                        <div>
+                            <h3>Operator Alerts &amp; Rescue Notifications</h3>
+                            <p class="card-subtitle">Critical escalations, rescue carrier confirmations, and live status transitions</p>
+                        </div>
+                        <span id="rrNotifCountBadge" class="badge badge-neutral">0 Unread</span>
+                    </div>
+                    <div id="rrNotificationsList" class="rr-notif-grid"></div>
+                </div>
+
+                <!-- Full Disruption Log, Live Status Pipeline & Smart Rescue Assignment -->
+                <div class="section-card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Incident Log &amp; Rescue Dispatch</h3>
+                            <p class="card-subtitle">Live incident tracking, impacted deliveries, carrier scoring, and rescue confirmation</p>
+                        </div>
+                    </div>
+                    <div class="rr-filter-bar">
+                        <div class="field-group">
+                            <label for="rrSearch">Search Log</label>
+                            <input type="text" id="rrSearch" placeholder="Code, route, hub, issue, carrier..." oninput="debouncedLoadDisruptions()">
+                        </div>
+                        <div class="field-group">
+                            <label for="rrFilterSeverity">Severity</label>
+                            <select id="rrFilterSeverity" onchange="loadDisruptions()">
+                                <option value="all">All Severities</option>
+                                <option value="Critical">Critical</option>
+                                <option value="High">High</option>
+                                <option value="Medium">Medium</option>
+                                <option value="Low">Low</option>
+                            </select>
+                        </div>
+                        <div class="field-group">
+                            <label for="rrFilterStatus">Incident Status</label>
+                            <select id="rrFilterStatus" onchange="loadDisruptions()">
+                                <option value="all">All Statuses</option>
+                                <option value="active">Active Only</option>
+                                <option value="Reported">Reported</option>
+                                <option value="Under Review">Under Review</option>
+                                <option value="Rescue Assigned">Rescue Assigned</option>
+                                <option value="In Transit">In Transit</option>
+                                <option value="Resolved">Resolved</option>
+                            </select>
+                        </div>
+                        <div class="field-group" style="justify-content:flex-end;">
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="resetDisruptionFilters()">Reset Filters</button>
+                        </div>
+                    </div>
+                    <div id="disruptionList"></div>
                 </div>
             </section>
 
@@ -1799,6 +2849,7 @@
                         </div>
                     </form>
                 </div>
+
             </section>
 
             <!-- ================= INSIGHTS ================= -->
@@ -1849,6 +2900,246 @@
                         </div>
                     </div>
                     <div id="insightsBreakdown"></div>
+                </div>
+
+            </section>
+
+            <!-- ================= COMPLAINTS & DISPUTE MANAGEMENT ================= -->
+            <section id="complaints" class="page-section hidden">
+                <div id="complaintsListView">
+                    <div class="page-hero">
+                        <div>
+                            <h1>Complaints &amp; Dispute Management</h1>
+                            <p>File logistics claims, upload supporting invoices or cargo proof, communicate with parties, and track dispute resolutions.</p>
+                        </div>
+                        <div class="hero-actions">
+                            <button type="button" class="btn btn-secondary" onclick="loadComplaints()">Refresh</button>
+                            <button type="button" class="btn btn-signal" onclick="openRaiseComplaintModal()">+ Raise a Complaint</button>
+                        </div>
+                    </div>
+
+                    <!-- Summary Cards -->
+                    <div class="stats">
+                        <div class="stat-card">
+                            <div class="stat-top"><span class="stat-label">Total Complaints</span></div>
+                            <h2 id="cmpStatTotal">0</h2>
+                            <div class="stat-sub">ALL REGISTERED CASES</div>
+                        </div>
+                        <div class="stat-card accent-signal">
+                            <div class="stat-top"><span class="stat-label">Pending Complaints</span></div>
+                            <h2 id="cmpStatPending">0</h2>
+                            <div class="stat-sub">SUBMITTED · UNDER REVIEW · AWAITING</div>
+                        </div>
+                        <div class="stat-card accent-navy">
+                            <div class="stat-top"><span class="stat-label">In Progress</span></div>
+                            <h2 id="cmpStatInProgress">0</h2>
+                            <div class="stat-sub">ACTIVE MEDIATION</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-top"><span class="stat-label">Resolved Complaints</span></div>
+                            <h2 id="cmpStatResolved">0</h2>
+                            <div class="stat-sub">CLOSED CASES</div>
+                        </div>
+                    </div>
+
+                    <!-- Filters & Search -->
+                    <div class="section-card" style="margin-bottom:18px;">
+                        <div class="cmp-filter-bar">
+                            <div class="field-group">
+                                <label for="cmpSearch">Search Complaint / Shipment ID</label>
+                                <input type="text" id="cmpSearch" placeholder="CMP-2026-1001, SHP-1, title..." oninput="debouncedLoadComplaints()">
+                            </div>
+                            <div class="field-group">
+                                <label for="cmpFilterCategory">Category</label>
+                                <select id="cmpFilterCategory" onchange="loadComplaints()">
+                                    <option value="all">All Categories</option>
+                                    <option value="Shipment Delay">Shipment Delay</option>
+                                    <option value="Damaged or Missing Cargo">Damaged or Missing Cargo</option>
+                                    <option value="Payment Issues">Payment Issues</option>
+                                    <option value="Documentation Errors">Documentation Errors</option>
+                                    <option value="Customs & Clearance Issues">Customs &amp; Clearance Issues</option>
+                                    <option value="Buyer-Seller Disputes">Buyer-Seller Disputes</option>
+                                    <option value="Transporter Issues">Transporter Issues</option>
+                                    <option value="Other">Other</option>
+                                </select>
+                            </div>
+                            <div class="field-group">
+                                <label for="cmpFilterStatus">Status</label>
+                                <select id="cmpFilterStatus" onchange="loadComplaints()">
+                                    <option value="all">All Statuses</option>
+                                    <option value="Submitted">Submitted</option>
+                                    <option value="Under Review">Under Review</option>
+                                    <option value="In Progress">In Progress</option>
+                                    <option value="Awaiting Response">Awaiting Response</option>
+                                    <option value="Resolved">Resolved</option>
+                                    <option value="Rejected">Rejected</option>
+                                </select>
+                            </div>
+                            <div class="field-group">
+                                <label for="cmpFilterPriority">Priority</label>
+                                <select id="cmpFilterPriority" onchange="loadComplaints()">
+                                    <option value="all">All Priorities</option>
+                                    <option value="High">High</option>
+                                    <option value="Medium">Medium</option>
+                                    <option value="Low">Low</option>
+                                </select>
+                            </div>
+                            <div class="field-group">
+                                <label for="cmpFilterDate">Date Filed</label>
+                                <input type="date" id="cmpFilterDate" onchange="loadComplaints()">
+                            </div>
+                            <div class="field-group" style="justify-content:flex-end;">
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="resetComplaintFilters()">Reset</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Complaints Table -->
+                    <div class="section-card">
+                        <div class="card-header">
+                            <div>
+                                <h3>Registered Complaints &amp; Disputes</h3>
+                                <p class="card-subtitle">Click any row or View Details to open full evidence, messaging, escalation, and status timeline</p>
+                            </div>
+                            <span id="cmpTableCountBadge" class="badge badge-neutral">0 Records</span>
+                        </div>
+                        <div id="complaintsTableWrap"></div>
+                    </div>
+                </div>
+
+                <!-- Individual Complaint Details Page -->
+                <div id="complaintDetailView" class="hidden">
+                    <div class="page-hero">
+                        <div>
+                            <button type="button" class="btn btn-secondary btn-sm" style="margin-bottom:10px;" onclick="closeComplaintDetail()">← Back to All Complaints</button>
+                            <div id="cmpDetailBadges" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:6px;"></div>
+                            <h1 id="cmpDetailTitle">Complaint Details</h1>
+                            <p id="cmpDetailSubtitle" class="card-subtitle"></p>
+                        </div>
+                        <div class="hero-actions" id="cmpDetailHeroActions"></div>
+                    </div>
+
+                    <div class="split-workspace">
+                        <!-- Left Column: Info & Evidence -->
+                        <div style="display:flex; flex-direction:column; gap:18px;">
+                            <div class="section-card">
+                                <div class="card-header">
+                                    <div>
+                                        <h3>Complaint Information</h3>
+                                        <p class="card-subtitle">Case summary, linked shipment, and assigned desk</p>
+                                    </div>
+                                </div>
+                                <div id="cmpDetailInfoGrid" class="profile-kv-grid"></div>
+                                <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border-subtle, #e2e8f0);">
+                                    <strong style="font-size:13px;">Detailed Description</strong>
+                                    <p id="cmpDetailDesc" style="margin-top:6px; font-size:14px; line-height:1.55;"></p>
+                                </div>
+                                <div id="cmpDetailResolutionBox" class="hidden" style="margin-top:12px; padding:10px 12px; border-radius:10px; background:#f0fdfa; border:1px solid #99f6e4;"></div>
+                            </div>
+
+                            <div class="section-card">
+                                <div class="card-header">
+                                    <div>
+                                        <h3>Submitted Evidence &amp; Attachments</h3>
+                                        <p class="card-subtitle">Invoices, cargo damage photos, and supporting documents (max 1.5 MB)</p>
+                                    </div>
+                                </div>
+                                <div id="cmpEvidenceList"></div>
+                                <form id="cmpAddEvidenceForm" class="grid-form" style="margin-top:14px; padding-top:12px; border-top:1px dashed #cbd5e1;" onsubmit="uploadAdditionalEvidence(event)">
+                                    <div class="field-group">
+                                        <label for="cmpExtraEvLabel">Evidence Label</label>
+                                        <input type="text" id="cmpExtraEvLabel" placeholder="Damaged pallet photo / E-Way Bill" required>
+                                    </div>
+                                    <div class="field-group">
+                                        <label for="cmpExtraEvFile">Upload File / Image / Invoice</label>
+                                        <input type="file" id="cmpExtraEvFile" accept="image/*,.pdf,.doc,.docx,.txt,.csv" required>
+                                    </div>
+                                    <div class="full-span">
+                                        <button type="submit" class="btn btn-secondary btn-sm">Upload Additional Evidence</button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+
+                        <!-- Right Column: Communication, Escalation, Admin & Timeline -->
+                        <div style="display:flex; flex-direction:column; gap:18px;">
+                            <div id="cmpAdminPanel" class="section-card hidden">
+                                <div class="card-header">
+                                    <div>
+                                        <h3>Administrator Resolution Controls</h3>
+                                        <p class="card-subtitle">Update complaint workflow status, assignee, and closure notes</p>
+                                    </div>
+                                    <span class="badge badge-teal">Admin Control</span>
+                                </div>
+                                <form id="cmpAdminForm" class="grid-form" onsubmit="adminUpdateComplaint(event)">
+                                    <div class="field-group">
+                                        <label for="cmpAdminStatus">Complaint Status</label>
+                                        <select id="cmpAdminStatus">
+                                            <option value="Submitted">Submitted</option>
+                                            <option value="Under Review">Under Review</option>
+                                            <option value="In Progress">In Progress</option>
+                                            <option value="Awaiting Response">Awaiting Response</option>
+                                            <option value="Resolved">Resolved</option>
+                                            <option value="Rejected">Rejected</option>
+                                        </select>
+                                    </div>
+                                    <div class="field-group">
+                                        <label for="cmpAdminAssigned">Assigned Party / Person</label>
+                                        <input type="text" id="cmpAdminAssigned" placeholder="Dispute Resolution Desk" required>
+                                    </div>
+                                    <div class="field-group full-span">
+                                        <label for="cmpAdminResolution">Resolution / Review Note</label>
+                                        <input type="text" id="cmpAdminResolution" placeholder="Approved freight claim credit or awaiting transporter response">
+                                    </div>
+                                    <div class="full-span">
+                                        <button type="submit" class="btn btn-primary btn-full">Update Complaint Status</button>
+                                    </div>
+                                </form>
+                            </div>
+
+                            <div id="cmpEscalateBox" class="section-card">
+                                <div class="card-header">
+                                    <div>
+                                        <h3>Escalate Unresolved Complaint</h3>
+                                        <p class="card-subtitle">Escalate stalled disputes to the Senior Escalation Panel &amp; High priority</p>
+                                    </div>
+                                </div>
+                                <form id="cmpEscalateForm" style="display:flex; gap:8px; flex-wrap:wrap;" onsubmit="escalateActiveComplaint(event)">
+                                    <input type="text" id="cmpEscalateReason" class="control-input" style="flex:1; min-width:200px;" placeholder="Reason for escalation (e.g. No carrier response in 48h)">
+                                    <button type="submit" id="cmpEscalateBtn" class="btn btn-signal btn-sm">Escalate Case</button>
+                                </form>
+                            </div>
+
+                            <div class="section-card">
+                                <div class="card-header">
+                                    <div>
+                                        <h3>Party Communication &amp; Timeline</h3>
+                                        <p class="card-subtitle">Direct messages between shipper, carrier, buyer/seller &amp; audit trail</p>
+                                    </div>
+                                </div>
+                                <div id="cmpTimelineList" class="connect-chat-thread" style="max-height:300px; margin-bottom:12px;"></div>
+                                <form id="cmpMessageForm" class="grid-form" onsubmit="sendComplaintMessage(event)">
+                                    <div class="field-group">
+                                        <label for="cmpMsgRole">Sender Perspective</label>
+                                        <select id="cmpMsgRole">
+                                            <option value="Shipper / Complainant">Shipper / Complainant</option>
+                                            <option value="Transporter">Transporter</option>
+                                            <option value="Buyer / Seller">Buyer / Seller</option>
+                                            <option value="Customs Desk">Customs Desk</option>
+                                            <option value="Admin / Mediator">Admin / Mediator</option>
+                                        </select>
+                                    </div>
+                                    <div class="field-group">
+                                        <label for="cmpMsgBody">Message</label>
+                                        <input type="text" id="cmpMsgBody" placeholder="Write response or settlement update..." required>
+                                    </div>
+                                    <div class="full-span">
+                                        <button type="submit" class="btn btn-primary btn-full">Send Communication</button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </section>
 
@@ -1982,6 +3273,95 @@
 </div>
 
 <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+<!-- Raise a Complaint Modal -->
+<div id="raiseComplaintModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="raiseCmpTitle" onclick="handleRaiseComplaintBackdrop(event)">
+    <div class="modal-card modal-card-wide">
+        <div class="modal-head">
+            <div>
+                <div class="eyebrow-pill" style="margin-bottom:8px; color:var(--signal, #e11d48); background:#fff1f2; border-color:#fecdd3;">
+                    LOADLOOP DISPUTE INTAKE
+                </div>
+                <h3 id="raiseCmpTitle">Raise a Complaint</h3>
+                <p class="card-subtitle">Submit a structured claim with shipment reference and supporting documents for tracking &amp; resolution.</p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" aria-label="Close modal" onclick="closeRaiseComplaintModal()">✕</button>
+        </div>
+
+        <form id="raiseComplaintForm" class="grid-form" onsubmit="submitNewComplaint(event)">
+            <div class="field-group">
+                <label for="newCmpCategory">Complaint Category</label>
+                <select id="newCmpCategory" required>
+                    <option value="Shipment Delay">Shipment Delay</option>
+                    <option value="Damaged or Missing Cargo">Damaged or Missing Cargo</option>
+                    <option value="Payment Issues">Payment Issues</option>
+                    <option value="Documentation Errors">Documentation Errors</option>
+                    <option value="Customs & Clearance Issues">Customs &amp; Clearance Issues</option>
+                    <option value="Buyer-Seller Disputes">Buyer-Seller Disputes</option>
+                    <option value="Transporter Issues">Transporter Issues</option>
+                    <option value="Other">Other</option>
+                </select>
+            </div>
+
+            <div class="field-group">
+                <label for="newCmpPriority">Priority Level</label>
+                <select id="newCmpPriority" required>
+                    <option value="Low">Low</option>
+                    <option value="Medium" selected>Medium</option>
+                    <option value="High">High</option>
+                </select>
+            </div>
+
+            <div class="field-group">
+                <label for="newCmpShipmentId">Related Shipment</label>
+                <select id="newCmpShipmentId" onchange="syncComplaintShipmentRef()">
+                    <option value="">Select linked shipment (optional)</option>
+                </select>
+            </div>
+
+            <div class="field-group">
+                <label for="newCmpShipmentRef">Shipment ID / Reference</label>
+                <input type="text" id="newCmpShipmentRef" placeholder="e.g. SHP-104 or LR-992">
+            </div>
+
+            <div class="field-group">
+                <label for="newCmpAgainstParty">Against Whom</label>
+                <select id="newCmpAgainstParty" required>
+                    <option value="Transporter">Transporter</option>
+                    <option value="Buyer">Buyer</option>
+                    <option value="Seller">Seller</option>
+                    <option value="Customs">Customs</option>
+                    <option value="Other">Other</option>
+                </select>
+            </div>
+
+            <div class="field-group">
+                <label for="newCmpAgainstName">Concerned Party Name (optional)</label>
+                <input type="text" id="newCmpAgainstName" placeholder="e.g. Western Transport / Buyer Co.">
+            </div>
+
+            <div class="field-group full-span">
+                <label for="newCmpTitle">Complaint Title</label>
+                <input type="text" id="newCmpTitle" placeholder="Short summary of the complaint" minlength="3" required>
+            </div>
+
+            <div class="field-group full-span">
+                <label for="newCmpDescription">Detailed Description</label>
+                <textarea id="newCmpDescription" rows="3" class="control-input" placeholder="Describe incident timeline, damaged units, invoice discrepancy, or delay details..." minlength="5" required></textarea>
+            </div>
+
+            <div class="field-group full-span">
+                <label for="newCmpFile">Upload Supporting Documents, Images or Invoices (optional, max 1.5 MB)</label>
+                <input type="file" id="newCmpFile" accept="image/*,.pdf,.doc,.docx,.txt,.csv">
+            </div>
+
+            <div class="full-span item-actions" style="justify-content:flex-end;">
+                <button type="button" class="btn btn-secondary" onclick="closeRaiseComplaintModal()">Cancel</button>
+                <button type="submit" class="btn btn-signal">Submit Complaint &amp; Generate ID</button>
+            </div>
+        </form>
+    </div>
+</div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
 <script src="/static/app.js"></script>

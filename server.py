@@ -46,16 +46,62 @@ SESSION_TTL_DAYS = 7
 STATIC_DIR = BASE_DIR / "static"
 
 ALLOWED_SHIPMENT_STATUSES = {
+    "Requested",
+    "Confirmed",
+    "Picked Up",
     "Pending",
     "Processing",
     "In Transit",
+    "At Port",
+    "Customs",
     "Delivered",
     "Disrupted",
     "Cancelled",
 }
+GST_RE = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$")
+ALLOWED_BADGE_LEVELS = {"Unverified", "Basic KYC", "Verified", "TrustSEAL"}
+ALLOWED_MILESTONE_STATUSES = {"Pending", "In Progress", "Completed", "Delayed"}
+CONNECT_ROLE_MATRIX = [
+    {"role": "Super Admin", "scope": "Full directory verification, badge upgrades, all projects, RFQs & analytics"},
+    {"role": "Business Owner", "scope": "Shipper/buyer ERP links, Multi-RFQ approvals, bookings, payments & reports"},
+    {"role": "Project Manager", "scope": "End-to-end logistics projects, milestone assignment, customs & port tracking"},
+    {"role": "Transporter", "scope": "Fleet capacity updates, road lane rate cards, RFQ bidding & delivery milestones"},
+    {"role": "Warehouse Operator", "scope": "Rack/cold-storage capacity, cross-docking, CFS/ICD stuffing & rate cards"},
+    {"role": "Freight Forwarder", "scope": "Multimodal consolidation, NVOCC bookings, door-to-port RFQs & tracking"},
+    {"role": "Customs Broker", "scope": "ICEGATE shipping bills, RoDTEP/HSN clearances, customs holds & documents"},
+    {"role": "Supplier", "scope": "Trade directory & electrical supplier catalog separated from core freight logistics"},
+]
 ALLOWED_QUOTATION_STATUSES = {"Pending", "Quoted", "Accepted", "Cancelled"}
 ALLOWED_DISRUPTION_SEVERITIES = {"Low", "Medium", "High", "Critical"}
-ALLOWED_DISRUPTION_STATUSES = {"Open", "Rerouted", "Resolved"}
+ALLOWED_DISRUPTION_STATUSES = {
+    "Reported",
+    "Under Review",
+    "Rescue Assigned",
+    "In Transit",
+    "Resolved",
+    "Open",
+    "Rerouted",
+}
+ALLOWED_COMPLAINT_CATEGORIES = {
+    "Shipment Delay",
+    "Damaged or Missing Cargo",
+    "Payment Issues",
+    "Documentation Errors",
+    "Customs & Clearance Issues",
+    "Buyer-Seller Disputes",
+    "Transporter Issues",
+    "Other",
+}
+ALLOWED_COMPLAINT_AGAINST = {"Buyer", "Seller", "Transporter", "Customs", "Other"}
+ALLOWED_COMPLAINT_PRIORITIES = {"Low", "Medium", "High"}
+ALLOWED_COMPLAINT_STATUSES = {
+    "Submitted",
+    "Under Review",
+    "In Progress",
+    "Awaiting Response",
+    "Resolved",
+    "Rejected",
+}
 ALLOWED_WEATHER_CONDITIONS = {
     "Clear",
     "Light Rain",
@@ -66,7 +112,16 @@ ALLOWED_WEATHER_CONDITIONS = {
 }
 ALLOWED_VEHICLE_CONDITIONS = {"Optimal", "Attention Needed", "Critical"}
 ALLOWED_VERIFICATION_STATUSES = {"Unverified", "Pending Review", "Verified", "Flagged"}
-ALLOWED_CONNECTION_STATUSES = {"Pending", "Connected", "Declined", "Withdrawn"}
+ALLOWED_CONNECTION_STATUSES = {"Pending", "Connected", "Accepted", "Declined", "Rejected", "Withdrawn"}
+ALLOWED_COCO_TASK_STATUSES = {
+    "Scheduled",
+    "In Progress",
+    "Handover Pending",
+    "Handed Over",
+    "Completed",
+    "Blocked",
+}
+ALLOWED_COCO_APPROVALS = {"Pending", "Approved", "Rejected"}
 ALLOWED_CONNECTION_TYPES = {"Partner Inquiry", "Shipment Tie-up", "Supplier Onboarding"}
 ALLOWED_DOC_TYPES = {
     "LR / Consignment Note",
@@ -597,6 +652,33 @@ class Relay360Handler(BaseHTTPRequestHandler):
             self._get_documents(conn, user)
             return
 
+        if path == "/api/connect/rate-cards":
+            self._get_rate_cards(conn, query)
+            return
+
+        if path.startswith("/api/connect/connections/") and path.endswith("/messages"):
+            parts = path.split("/")
+            if len(parts) == 6:
+                try:
+                    conn_id = int(parts[4])
+                except ValueError:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid connection id.")
+                    return
+                self._get_connection_messages(conn, user, conn_id)
+                return
+
+        if path == "/api/connect/projects":
+            self._get_connect_projects(conn, user)
+            return
+
+        if path == "/api/connect/rfqs":
+            self._get_connect_rfqs(conn, user)
+            return
+
+        if path == "/api/connect/analytics":
+            self._get_connect_analytics(conn, user)
+            return
+
         if path.startswith("/api/connect/documents/") and path.endswith("/download"):
             raw_id = path[len("/api/connect/documents/"):-len("/download")]
             try:
@@ -630,11 +712,48 @@ class Relay360Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/disruptions":
-            self._get_disruptions(conn, user)
+            self._get_disruptions(conn, user, query)
             return
+
+        if path.startswith("/api/disruptions/") and path.endswith("/recommendations"):
+            parts = path.split("/")
+            if len(parts) == 5:
+                try:
+                    disruption_id = int(parts[3])
+                except ValueError:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid disruption id.")
+                    return
+                self._get_disruption_recommendations(conn, user, disruption_id)
+                return
 
         if path == "/api/insights":
             self._get_insights(conn, user)
+            return
+
+        if path == "/api/complaints":
+            self._get_complaints(conn, user, query)
+            return
+
+        if path.startswith("/api/complaints/") and "/evidence/" in path and path.endswith("/download"):
+            parts = path.split("/")
+            if len(parts) == 7:
+                try:
+                    complaint_id = int(parts[3])
+                    ev_id = int(parts[5])
+                except ValueError:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid complaint or evidence id.")
+                    return
+                self._download_complaint_evidence(conn, user, complaint_id, ev_id)
+                return
+
+        if path.startswith("/api/complaints/") and path.count("/") == 3:
+            raw_id = path[len("/api/complaints/"):]
+            try:
+                complaint_id = int(raw_id)
+            except ValueError:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid complaint id.")
+                return
+            self._get_complaint_detail(conn, user, complaint_id)
             return
 
         if path == "/api/freight/corridors":
@@ -682,6 +801,34 @@ class Relay360Handler(BaseHTTPRequestHandler):
 
         if path == "/api/loop/alerts":
             self._get_loop_alerts(conn, user)
+            return
+
+        if path == "/api/trucklink/nearby":
+            self._get_trucklink_nearby(conn, query)
+            return
+
+        if path == "/api/trucklink/bookings":
+            self._get_trucklink_bookings(conn, user)
+            return
+
+        if path == "/api/trucklink/disputes":
+            self._get_trucklink_disputes(conn, user)
+            return
+
+        if path == "/api/erp/overview":
+            self._get_erp_overview(conn, user)
+            return
+
+        if path == "/api/coco/coordination":
+            self._get_coco_coordination(conn, user, query)
+            return
+
+        if path == "/api/coco/activity":
+            self._get_coco_activity(conn, user)
+            return
+
+        if path == "/api/loop/collab/overview":
+            self._get_collab_overview(conn, user)
             return
 
         if path.startswith("/api/loop/legs/") and path.count("/") == 4:
@@ -782,6 +929,9 @@ class Relay360Handler(BaseHTTPRequestHandler):
         has_rate = (query.get("has_rate", ["all"])[0] or "all").strip().lower()
         has_rating = (query.get("has_rating", ["all"])[0] or "all").strip().lower()
         verification = (query.get("verification", ["all"])[0] or "all").strip()
+        badge = (query.get("badge", ["all"])[0] or "all").strip()
+        logistics_only = (query.get("logistics_only", ["0"])[0] or "0").strip().lower() in {"1", "true", "yes"}
+        port_filter = (query.get("port", [""])[0] or "").strip().lower()
         source = (query.get("source", [""])[0] or "").strip().lower()
         subtype = (query.get("subtype", [""])[0] or "").strip().lower()
         sort_by = (query.get("sort", ["id_asc"])[0] or "id_asc").strip()
@@ -810,6 +960,8 @@ class Relay360Handler(BaseHTTPRequestHandler):
         """
         params: list[Any] = [user["id"]]
 
+        if logistics_only:
+            sql += " AND p.category != 'Electrical Business'"
         if category and category != "all":
             sql += " AND p.category = ?"
             params.append(category)
@@ -830,6 +982,12 @@ class Relay360Handler(BaseHTTPRequestHandler):
             else:
                 sql += " AND p.verification_status = ?"
                 params.append(verification)
+        if badge and badge != "all":
+            sql += " AND p.badge_level = ?"
+            params.append(badge)
+        if port_filter:
+            sql += " AND (LOWER(p.ports) LIKE ? OR LOWER(p.lanes) LIKE ?)"
+            params.extend([f"%{port_filter}%", f"%{port_filter}%"])
         if source:
             sql += " AND LOWER(p.source_name) LIKE ?"
             params.append(f"%{source}%")
@@ -841,9 +999,10 @@ class Relay360Handler(BaseHTTPRequestHandler):
             sql += (
                 " AND (LOWER(p.name) LIKE ? OR LOWER(p.location) LIKE ? "
                 "OR LOWER(p.service) LIKE ? OR LOWER(p.business_subtype) LIKE ? "
-                "OR LOWER(p.price) LIKE ? OR LOWER(p.source_name) LIKE ?)"
+                "OR LOWER(p.price) LIKE ? OR LOWER(p.source_name) LIKE ? "
+                "OR LOWER(p.ports) LIKE ? OR LOWER(p.lanes) LIKE ?)"
             )
-            params.extend([like, like, like, like, like, like])
+            params.extend([like, like, like, like, like, like, like, like])
 
         sql += " GROUP BY p.id"
 
@@ -867,6 +1026,11 @@ class Relay360Handler(BaseHTTPRequestHandler):
                 COUNT(*) AS total,
                 SUM(CASE WHEN category = 'Transporter' THEN 1 ELSE 0 END) AS transporters,
                 SUM(CASE WHEN category = 'Electrical Business' THEN 1 ELSE 0 END) AS electrical,
+                SUM(CASE WHEN category = 'Shipping Line' THEN 1 ELSE 0 END) AS shipping_lines,
+                SUM(CASE WHEN category = 'Customs Broker' THEN 1 ELSE 0 END) AS customs_brokers,
+                SUM(CASE WHEN category = 'Freight Forwarder' THEN 1 ELSE 0 END) AS freight_forwarders,
+                SUM(CASE WHEN category = 'Warehouse' THEN 1 ELSE 0 END) AS warehouses,
+                SUM(CASE WHEN category != 'Electrical Business' THEN 1 ELSE 0 END) AS logistics_partners,
                 SUM(CASE WHEN LOWER(price) NOT IN ('not listed', 'request quote') THEN 1 ELSE 0 END) AS with_rate,
                 SUM(CASE WHEN external_rating IS NOT NULL THEN 1 ELSE 0 END) AS with_external_rating,
                 SUM(CASE WHEN verification_status = 'Verified' THEN 1 ELSE 0 END) AS verified
@@ -941,6 +1105,11 @@ class Relay360Handler(BaseHTTPRequestHandler):
                 (provider_id, user["id"]),
             ).fetchall()
 
+        rate_cards = conn.execute(
+            "SELECT * FROM rate_cards WHERE partner_id = ? ORDER BY id DESC",
+            (provider_id,),
+        ).fetchall()
+
         self._send_json(
             HTTPStatus.OK,
             {
@@ -949,6 +1118,7 @@ class Relay360Handler(BaseHTTPRequestHandler):
                 "connection": _row_to_dict(connection) if connection else None,
                 "quotations": [_row_to_dict(q) for q in quotes],
                 "documents": [_row_to_dict(d) for d in docs],
+                "rateCards": [_row_to_dict(rc) for rc in rate_cards],
             },
         )
 
@@ -1135,17 +1305,456 @@ class Relay360Handler(BaseHTTPRequestHandler):
             ).fetchall()
         self._send_json(HTTPStatus.OK, {"shipments": [_row_to_dict(r) for r in rows]})
 
-    def _get_disruptions(self, conn: sqlite3.Connection, user: sqlite3.Row) -> None:
-        if user["role"] == "admin":
-            rows = conn.execute(
-                "SELECT * FROM disruptions ORDER BY id DESC"
+    @staticmethod
+    def _parse_route_endpoints(route: str) -> tuple[str, str]:
+        text = str(route or "").strip()
+        for sep in ("→", "->", " to ", " - "):
+            if sep in text:
+                parts = [p.strip() for p in text.split(sep) if p.strip()]
+                if len(parts) >= 2:
+                    return parts[0], parts[-1]
+        return text, ""
+
+    @staticmethod
+    def _resolve_hub_point(
+        hub_map: dict[str, tuple[float, float]], place: str
+    ) -> Optional[dict[str, Any]]:
+        cleaned = str(place or "").strip()
+        if not cleaned:
+            return None
+        low = cleaned.lower()
+        for hub_name, coords in hub_map.items():
+            if hub_name.lower() == low:
+                return {"name": hub_name, "lat": coords[0], "lng": coords[1]}
+        for hub_name, coords in hub_map.items():
+            if hub_name.lower() in low or low in hub_name.lower():
+                return {"name": hub_name, "lat": coords[0], "lng": coords[1]}
+        return None
+
+    def _find_impacted_shipments(
+        self,
+        conn: sqlite3.Connection,
+        user: sqlite3.Row,
+        primary_shipment_id: Optional[int],
+        route: str,
+        location_point: str,
+    ) -> list[dict[str, Any]]:
+        is_admin = user["role"] == "admin"
+        is_operator = user["role"] == "operator"
+        if is_admin:
+            active_rows = conn.execute(
+                "SELECT * FROM shipments WHERE status NOT IN ('Delivered', 'Cancelled') ORDER BY id DESC"
+            ).fetchall()
+        elif is_operator:
+            active_rows = conn.execute(
+                "SELECT * FROM shipments WHERE (user_id = ? OR operator_user_id = ?) AND status NOT IN ('Delivered', 'Cancelled') ORDER BY id DESC",
+                (user["id"], user["id"]),
             ).fetchall()
         else:
-            rows = conn.execute(
+            active_rows = conn.execute(
+                "SELECT * FROM shipments WHERE user_id = ? AND status NOT IN ('Delivered', 'Cancelled') ORDER BY id DESC",
+                (user["id"],),
+            ).fetchall()
+
+        orig, dest = self._parse_route_endpoints(route)
+        keywords = {
+            tok.lower()
+            for tok in (orig, dest, location_point)
+            if tok and len(tok.strip()) >= 3
+        }
+        impacted: list[dict[str, Any]] = []
+        for s in active_rows:
+            is_primary = primary_shipment_id is not None and s["id"] == primary_shipment_id
+            haystack = f"{s['route']} {s['pickup_location']} {s['drop_location']}".lower()
+            route_overlap = any(kw in haystack for kw in keywords)
+            if is_primary or route_overlap:
+                impacted.append(
+                    {
+                        "id": s["id"],
+                        "route": s["route"],
+                        "status": s["status"],
+                        "goods_type": s["goods_type"],
+                        "weight_tonnes": s["weight_tonnes"],
+                        "partner_name": s["partner_name"],
+                        "medium": s["medium"],
+                        "is_primary": is_primary,
+                    }
+                )
+        return impacted
+
+    def _recommend_rescue_carriers(
+        self,
+        conn: sqlite3.Connection,
+        hub_map: dict[str, tuple[float, float]],
+        route: str,
+        location_point: str,
+        shipment: Optional[sqlite3.Row],
+    ) -> list[dict[str, Any]]:
+        orig, dest = self._parse_route_endpoints(route)
+        target_hub = location_point or orig or dest
+        req_weight = float(shipment["weight_tonnes"] or 0.0) if shipment else 3.5
+        if req_weight <= 0:
+            req_weight = 3.5
+        req_goods = (shipment["goods_type"] if shipment else "General Goods").lower()
+
+        candidates: list[dict[str, Any]] = []
+
+        # 1. Active fleet vehicles from operator pools
+        fleet_rows = conn.execute(
+            """
+            SELECT v.*, u.business_name AS company_name
+            FROM vehicles v
+            JOIN users u ON u.id = v.operator_id
+            WHERE v.status != 'Maintenance'
+            ORDER BY v.id ASC
+            """
+        ).fetchall()
+        for v in fleet_rows:
+            hub = v["current_hub"] or v["home_hub"]
+            dist = distance_between_hubs(hub, target_hub, hub_map) if target_hub else 45.0
+            if dist is None:
+                dist = 65.0 if (hub.lower() in route.lower()) else 120.0
+            cap = float(v["max_weight_tonnes"] or 10.0)
+            cap_ok = cap >= req_weight
+            goods_ok = (
+                "all" in (v["allowed_cargo_types"] or "").lower()
+                or "general" in (v["allowed_cargo_types"] or "").lower()
+                or req_goods.split()[0] in (v["allowed_cargo_types"] or "").lower()
+            )
+            score = 88 - min(40, int(dist / 6)) + (10 if cap_ok else -20) + (6 if v["status"] == "Available" else 0) + (5 if goods_ok else 0)
+            eta_min = max(25, int(round((dist / 45.0) * 60 + 20)))
+            est_cost = max(4500, int(round(3800 + dist * 34 + req_weight * 650)))
+            candidates.append(
+                {
+                    "carrier_id": None,
+                    "source": "Fleet Vehicle",
+                    "carrier_name": v["company_name"],
+                    "category": "Fleet Operator",
+                    "vehicle_code": v["vehicle_code"],
+                    "vehicle_type": v["vehicle_type"],
+                    "capacity_tonnes": cap,
+                    "availability": v["status"],
+                    "hub": hub,
+                    "distance_km": round(dist, 1),
+                    "route_score": max(20, min(99, score)),
+                    "capacity_fit": "Capacity Verified" if cap_ok else "Partial / Split Load",
+                    "eta_minutes": eta_min,
+                    "estimated_cost": est_cost,
+                    "verified": True,
+                    "match_reason": f"{v['vehicle_type']} ({cap:g}t) stationed at {hub} ({round(dist)} km away)",
+                }
+            )
+
+        # 2. Collaborative shared trucks with open capacity
+        collab_rows = conn.execute(
+            "SELECT * FROM transport_company_trucks WHERE status != 'Closed' AND available_capacity_tonnes > 0 ORDER BY id ASC"
+        ).fetchall()
+        for t in collab_rows:
+            hub = t["current_location"]
+            dist = distance_between_hubs(hub, target_hub, hub_map) if target_hub else 55.0
+            if dist is None:
+                dist = 35.0 if (hub.lower() in route.lower() or (t["destination"] or "").lower() in route.lower()) else 110.0
+            cap = float(t["available_capacity_tonnes"] or 0.0)
+            cap_ok = cap >= req_weight
+            corridor_match = (
+                orig.lower() in (t["route"] or "").lower()
+                or dest.lower() in (t["route"] or "").lower()
+                or (location_point and location_point.lower() in (t["route"] or "").lower())
+            )
+            score = 84 - min(35, int(dist / 6)) + (12 if corridor_match else 0) + (8 if cap_ok else -15)
+            eta_min = max(30, int(round((dist / 45.0) * 60 + 25)))
+            est_cost = max(3800, int(round(req_weight * float(t["rate_per_ton"] or 1800) + dist * 18)))
+            candidates.append(
+                {
+                    "carrier_id": None,
+                    "source": "Collab Pool",
+                    "carrier_name": t["company_name"],
+                    "category": "Shared Fleet",
+                    "vehicle_code": t["truck_code"],
+                    "vehicle_type": t["vehicle_type"],
+                    "capacity_tonnes": cap,
+                    "availability": f"{cap:g}t Free ({t['status']})",
+                    "hub": hub,
+                    "distance_km": round(dist, 1),
+                    "route_score": max(20, min(99, score)),
+                    "capacity_fit": "Capacity Verified" if cap_ok else "Partial Space Only",
+                    "eta_minutes": eta_min,
+                    "estimated_cost": est_cost,
+                    "verified": True,
+                    "match_reason": f"Running {t['route']} with {cap:g}t available capacity",
+                }
+            )
+
+        # 3. Directory Logistics Providers (Transporters / Forwarders / Shipping Lines)
+        prov_rows = conn.execute(
+            """
+            SELECT * FROM providers
+            WHERE category IN ('Transporter', 'Freight Forwarder', 'Shipping Line')
+              AND availability_status != 'Unavailable'
+            ORDER BY CASE WHEN verification_status = 'Verified' THEN 0 ELSE 1 END,
+                     COALESCE(external_rating, 3.8) DESC, id ASC
+            LIMIT 18
+            """
+        ).fetchall()
+        for p in prov_rows:
+            loc_str = p["location"] or ""
+            lanes_str = p["lanes"] or ""
+            ports_str = p["ports"] or ""
+            haystack = f"{loc_str} {lanes_str} {ports_str}".lower()
+            route_hit = (orig and orig.lower() in haystack) or (dest and dest.lower() in haystack) or (location_point and location_point.lower() in haystack)
+            dist = 42.0 if route_hit else 135.0
+            for hub_name in hub_map:
+                if hub_name.lower() in loc_str.lower() and target_hub:
+                    d_calc = distance_between_hubs(hub_name, target_hub, hub_map)
+                    if d_calc is not None:
+                        dist = d_calc
+                        break
+            cap_est = 16.0 if "32ft" in (p["service"] or "").lower() or "container" in (p["service"] or "").lower() else 9.0
+            score = 72 + (14 if route_hit else 0) + (8 if p["verification_status"] == "Verified" else 0) - min(25, int(dist / 12))
+            eta_min = max(40, int(round((dist / 48.0) * 60 + 30)))
+            est_cost = int(p["listed_rate_numeric"]) if p["listed_rate_numeric"] and p["listed_rate_numeric"] > 1000 else int(round(5200 + dist * 32))
+            candidates.append(
+                {
+                    "carrier_id": p["id"],
+                    "source": "CONNECT Partner",
+                    "carrier_name": p["name"],
+                    "category": p["category"],
+                    "vehicle_code": f"RES-{p['id']:03d}",
+                    "vehicle_type": "Heavy Commercial / Container" if cap_est >= 15 else "Medium 14ft-19ft Truck",
+                    "capacity_tonnes": cap_est,
+                    "availability": p["availability_status"] or "Available",
+                    "hub": p["location"],
+                    "distance_km": round(dist, 1),
+                    "route_score": max(25, min(98, score)),
+                    "capacity_fit": "Capacity Verified" if cap_est >= req_weight else "Check Tonnage",
+                    "eta_minutes": eta_min,
+                    "estimated_cost": est_cost,
+                    "verified": p["verification_status"] == "Verified",
+                    "match_reason": f"{p['category']} near {p['location']} · {p['capacity_note'] or p['service'][:48]}",
+                }
+            )
+
+        candidates.sort(key=lambda c: (-c["route_score"], c["eta_minutes"], c["estimated_cost"]))
+        if not candidates:
+            candidates.append(
+                {
+                    "carrier_id": None,
+                    "source": "Standby Network",
+                    "carrier_name": "Western Transport Services",
+                    "category": "Transporter",
+                    "vehicle_code": "STBY-901",
+                    "vehicle_type": "19ft Closed Container",
+                    "capacity_tonnes": 10.0,
+                    "availability": "Standby",
+                    "hub": orig or "Mumbai",
+                    "distance_km": 45.0,
+                    "route_score": 78,
+                    "capacity_fit": "Capacity Verified",
+                    "eta_minutes": 65,
+                    "estimated_cost": 9500,
+                    "verified": True,
+                    "match_reason": "Default regional standby relief carrier",
+                }
+            )
+        return candidates[:4]
+
+    def _emit_disruption_notification(
+        self,
+        conn: sqlite3.Connection,
+        disruption_id: Optional[int],
+        user_id: int,
+        level: str,
+        title: str,
+        message: str,
+    ) -> None:
+        conn.execute(
+            """
+            INSERT INTO disruption_notifications (disruption_id, user_id, level, title, message, is_read, created_at)
+            VALUES (?, ?, ?, ?, ?, 0, ?)
+            """,
+            (disruption_id, user_id, level, title, message, utc_now_iso()),
+        )
+
+    def _log_disruption_event(
+        self,
+        conn: sqlite3.Connection,
+        disruption_id: int,
+        actor_name: str,
+        status: str,
+        notes: str,
+    ) -> None:
+        conn.execute(
+            """
+            INSERT INTO disruption_events (disruption_id, actor_name, status, notes, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (disruption_id, actor_name, status, notes, utc_now_iso()),
+        )
+
+    def _enrich_disruption_row(
+        self,
+        conn: sqlite3.Connection,
+        user: sqlite3.Row,
+        hub_map: dict[str, tuple[float, float]],
+        row: sqlite3.Row,
+    ) -> dict[str, Any]:
+        d = _row_to_dict(row)
+        shipment_row = None
+        if row["shipment_id"] is not None:
+            shipment_row = conn.execute(
+                "SELECT * FROM shipments WHERE id = ?", (row["shipment_id"],)
+            ).fetchone()
+        d["shipment_details"] = _row_to_dict(shipment_row) if shipment_row else None
+        d["impacted_shipments"] = self._find_impacted_shipments(
+            conn, user, row["shipment_id"], row["route"], row["location_point"]
+        )
+        if d["status"] != "Resolved":
+            d["recommendations"] = self._recommend_rescue_carriers(
+                conn, hub_map, row["route"], row["location_point"], shipment_row
+            )
+        else:
+            d["recommendations"] = []
+        events = conn.execute(
+            "SELECT * FROM disruption_events WHERE disruption_id = ? ORDER BY id ASC",
+            (row["id"],),
+        ).fetchall()
+        d["events"] = [_row_to_dict(e) for e in events]
+
+        orig, dest = self._parse_route_endpoints(row["route"])
+        orig_pt = self._resolve_hub_point(hub_map, orig) or {"name": orig or "Origin", "lat": 19.0760, "lng": 72.8777}
+        dest_pt = self._resolve_hub_point(hub_map, dest) or {"name": dest or "Destination", "lat": 18.5204, "lng": 73.8567}
+        loc_pt = self._resolve_hub_point(hub_map, row["location_point"])
+        if not loc_pt:
+            loc_pt = {
+                "name": row["location_point"] or f"Midpoint ({orig}→{dest})",
+                "lat": round((orig_pt["lat"] + dest_pt["lat"]) / 2.0, 4),
+                "lng": round((orig_pt["lng"] + dest_pt["lng"]) / 2.0, 4),
+            }
+        d["map_points"] = {"origin": orig_pt, "disruption": loc_pt, "destination": dest_pt}
+        return d
+
+    def _get_disruptions(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, query: Optional[dict[str, list[str]]] = None
+    ) -> None:
+        query = query or {}
+        sev_filter = (query.get("severity", ["all"])[0] or "all").strip()
+        status_filter = (query.get("status", ["all"])[0] or "all").strip()
+        search_filter = (query.get("search", [""])[0] or "").strip().lower()
+
+        if user["role"] == "admin":
+            all_rows = conn.execute("SELECT * FROM disruptions ORDER BY id DESC").fetchall()
+            notif_rows = conn.execute(
+                "SELECT * FROM disruption_notifications ORDER BY id DESC LIMIT 15"
+            ).fetchall()
+        else:
+            all_rows = conn.execute(
                 "SELECT * FROM disruptions WHERE user_id = ? ORDER BY id DESC",
                 (user["id"],),
             ).fetchall()
-        self._send_json(HTTPStatus.OK, {"disruptions": [_row_to_dict(r) for r in rows]})
+            notif_rows = conn.execute(
+                "SELECT * FROM disruption_notifications WHERE user_id = ? ORDER BY id DESC LIMIT 15",
+                (user["id"],),
+            ).fetchall()
+
+        hub_map = load_hub_map(conn)
+        enriched_all = [self._enrich_disruption_row(conn, user, hub_map, r) for r in all_rows]
+
+        # Compute live Analytics across all visible disruptions
+        active_list = [d for d in enriched_all if d["status"] != "Resolved"]
+        resolved_list = [d for d in enriched_all if d["status"] == "Resolved"]
+        affected_ids: set[int] = set()
+        for d in active_list:
+            if d.get("shipment_id"):
+                affected_ids.add(int(d["shipment_id"]))
+            for imp in d.get("impacted_shipments", []):
+                affected_ids.add(int(imp["id"]))
+
+        res_durations: list[float] = []
+        for d in resolved_list:
+            if d.get("resolved_at") and d.get("created_at"):
+                try:
+                    t1 = datetime.fromisoformat(d["created_at"].replace("Z", "+00:00"))
+                    t2 = datetime.fromisoformat(d["resolved_at"].replace("Z", "+00:00"))
+                    mins = max(1.0, (t2 - t1).total_seconds() / 60.0)
+                    res_durations.append(mins)
+                except ValueError:
+                    pass
+        avg_res_min = round(sum(res_durations) / len(res_durations), 1) if res_durations else 0.0
+        if avg_res_min >= 60:
+            avg_res_disp = f"{int(avg_res_min // 60)}h {int(round(avg_res_min % 60))}m"
+        elif avg_res_min > 0:
+            avg_res_disp = f"{int(round(avg_res_min))}m"
+        else:
+            avg_res_disp = "—"
+
+        analytics = {
+            "total_incidents": len(enriched_all),
+            "active_disruptions": len(active_list),
+            "critical_active": sum(1 for d in active_list if d["severity"] == "Critical"),
+            "high_active": sum(1 for d in active_list if d["severity"] == "High"),
+            "affected_shipments": len(affected_ids),
+            "resolved_incidents": len(resolved_list),
+            "rescue_assigned_count": sum(
+                1 for d in enriched_all if d.get("assigned_carrier_name") or d["status"] in {"Rescue Assigned", "In Transit", "Resolved"}
+            ),
+            "avg_resolution_minutes": avg_res_min,
+            "avg_resolution_display": avg_res_disp,
+        }
+
+        filtered = enriched_all
+        if sev_filter and sev_filter != "all":
+            filtered = [d for d in filtered if d["severity"] == sev_filter]
+        if status_filter == "active":
+            filtered = [d for d in filtered if d["status"] != "Resolved"]
+        elif status_filter and status_filter != "all":
+            filtered = [d for d in filtered if d["status"] == status_filter]
+        if search_filter:
+            filtered = [
+                d
+                for d in filtered
+                if search_filter in (d.get("route") or "").lower()
+                or search_filter in (d.get("issue") or "").lower()
+                or search_filter in (d.get("location_point") or "").lower()
+                or search_filter in (d.get("incident_code") or "").lower()
+                or search_filter in (d.get("rescue_partner") or "").lower()
+                or search_filter in (d.get("assigned_carrier_name") or "").lower()
+            ]
+
+        notifs = [_row_to_dict(n) for n in notif_rows]
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "disruptions": filtered,
+                "analytics": analytics,
+                "notifications": notifs,
+                "unread_notifications": sum(1 for n in notifs if not n["is_read"]),
+                "critical_unread": sum(1 for n in notifs if not n["is_read"] and n["level"] == "Critical"),
+                "hub_coordinates": {
+                    (k.upper() if k in {"jnpt", "jnpa"} else k.title()): [v[0], v[1]]
+                    for k, v in hub_map.items()
+                },
+            },
+        )
+
+    def _get_disruption_recommendations(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, disruption_id: int
+    ) -> None:
+        row = conn.execute("SELECT * FROM disruptions WHERE id = ?", (disruption_id,)).fetchone()
+        if not row:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Disruption record not found.")
+            return
+        if user["role"] != "admin" and row["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to inspect this disruption.")
+            return
+        hub_map = load_hub_map(conn)
+        enriched = self._enrich_disruption_row(conn, user, hub_map, row)
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "disruption": enriched,
+                "recommendations": enriched["recommendations"],
+            },
+        )
 
     def _get_insights(self, conn: sqlite3.Connection, user: sqlite3.Row) -> None:
         is_admin = user["role"] == "admin"
@@ -1378,6 +1987,88 @@ class Relay360Handler(BaseHTTPRequestHandler):
             self._post_document(conn, user, body)
             return
 
+        if path == "/api/connect/register-partner":
+            self._post_register_partner(conn, user, body)
+            return
+
+        if path == "/api/connect/rate-cards":
+            self._post_rate_card(conn, user, body)
+            return
+
+        if path.startswith("/api/connect/connections/") and path.endswith("/messages"):
+            parts = path.split("/")
+            if len(parts) == 6:
+                try:
+                    conn_id = int(parts[4])
+                except ValueError:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid connection id.")
+                    return
+                self._post_connection_message(conn, user, conn_id, body)
+                return
+
+        if path == "/api/connect/projects":
+            self._post_connect_project(conn, user, body)
+            return
+
+        if path.startswith("/api/connect/projects/") and path.endswith("/milestones"):
+            parts = path.split("/")
+            if len(parts) == 6:
+                try:
+                    proj_id = int(parts[4])
+                except ValueError:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid project id.")
+                    return
+                self._post_project_milestone(conn, user, proj_id, body)
+                return
+
+        if path.startswith("/api/connect/projects/") and path.endswith("/expenses"):
+            parts = path.split("/")
+            if len(parts) == 6:
+                try:
+                    proj_id = int(parts[4])
+                except ValueError:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid project id.")
+                    return
+                self._post_project_expense(conn, user, proj_id, body)
+                return
+
+        if path == "/api/connect/rfqs":
+            self._post_connect_rfq(conn, user, body)
+            return
+
+        if path.startswith("/api/connect/rfqs/quotes/") and path.endswith("/accept"):
+            parts = path.split("/")
+            if len(parts) == 7:
+                try:
+                    quote_id = int(parts[5])
+                except ValueError:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid quote id.")
+                    return
+                self._post_accept_rfq_quote(conn, user, quote_id)
+                return
+
+        if path.startswith("/api/connect/rfqs/") and path.endswith("/quote"):
+            parts = path.split("/")
+            if len(parts) == 6:
+                try:
+                    rfq_id = int(parts[4])
+                except ValueError:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid RFQ id.")
+                    return
+                self._post_rfq_quote(conn, user, rfq_id, body)
+                return
+
+        if path.startswith("/api/connect/notifications/") and path.endswith("/read"):
+            parts = path.split("/")
+            if len(parts) == 6:
+                try:
+                    notif_id = int(parts[4])
+                except ValueError:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid notification id.")
+                    return
+                self._post_notification_read(conn, user, notif_id)
+                return
+
         if path.startswith("/api/shipments/") and path.endswith("/tracking"):
             raw_id = path[len("/api/shipments/"):-len("/tracking")]
             try:
@@ -1411,6 +2102,69 @@ class Relay360Handler(BaseHTTPRequestHandler):
         if path == "/api/disruptions":
             self._post_disruption(conn, user, body)
             return
+
+        if path == "/api/complaints":
+            self._post_complaint(conn, user, body)
+            return
+
+        if path.startswith("/api/complaints/") and path.endswith("/messages"):
+            parts = path.split("/")
+            if len(parts) == 5:
+                try:
+                    complaint_id = int(parts[3])
+                except ValueError:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid complaint id.")
+                    return
+                self._post_complaint_message(conn, user, complaint_id, body)
+                return
+
+        if path.startswith("/api/complaints/") and path.endswith("/evidence"):
+            parts = path.split("/")
+            if len(parts) == 5:
+                try:
+                    complaint_id = int(parts[3])
+                except ValueError:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid complaint id.")
+                    return
+                self._post_complaint_evidence(conn, user, complaint_id, body)
+                return
+
+        if path.startswith("/api/complaints/") and path.endswith("/escalate"):
+            parts = path.split("/")
+            if len(parts) == 5:
+                try:
+                    complaint_id = int(parts[3])
+                except ValueError:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid complaint id.")
+                    return
+                self._post_complaint_escalate(conn, user, complaint_id, body)
+                return
+
+        if path == "/api/disruptions/notifications/read-all":
+            self._post_disruption_notifications_read_all(conn, user)
+            return
+
+        if path.startswith("/api/disruptions/notifications/") and path.endswith("/read"):
+            parts = path.split("/")
+            if len(parts) == 6:
+                try:
+                    notif_id = int(parts[4])
+                except ValueError:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid notification id.")
+                    return
+                self._post_disruption_notification_read(conn, user, notif_id)
+                return
+
+        if path.startswith("/api/disruptions/") and path.endswith("/assign"):
+            parts = path.split("/")
+            if len(parts) == 5:
+                try:
+                    disruption_id = int(parts[3])
+                except ValueError:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid disruption id.")
+                    return
+                self._post_disruption_assign(conn, user, disruption_id, body)
+                return
 
         if path == "/api/freight/calculate":
             self._post_freight_calculate(conn, user, body)
@@ -1451,6 +2205,25 @@ class Relay360Handler(BaseHTTPRequestHandler):
             self._post_loop_decline(conn, user, body)
             return
 
+        if path == "/api/coco/coordination":
+            self._post_coco_coordination(conn, user, body)
+            return
+
+        if path == "/api/coco/notifications/read-all":
+            self._post_coco_notifications_read_all(conn, user)
+            return
+
+        if path.startswith("/api/coco/notifications/") and path.endswith("/read"):
+            parts = path.split("/")
+            if len(parts) == 6:
+                try:
+                    notif_id = int(parts[4])
+                except ValueError:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid notification id.")
+                    return
+                self._post_coco_notification_read(conn, user, notif_id)
+                return
+
         if path.startswith("/api/loop/alerts/") and path.endswith("/read"):
             parts = path.split("/")
             if len(parts) == 6:
@@ -1489,6 +2262,71 @@ class Relay360Handler(BaseHTTPRequestHandler):
                 if action == "replace":
                     self._post_leg_replace(conn, user, shipment_id, body)
                     return
+
+        if path == "/api/trucklink/bookings":
+            self._post_trucklink_booking(conn, user, body)
+            return
+
+        if path.startswith("/api/trucklink/bookings/") and path.endswith("/verify-otp"):
+            parts = path.split("/")
+            if len(parts) == 6:
+                try:
+                    booking_id = int(parts[4])
+                except ValueError:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid booking id.")
+                    return
+                self._post_trucklink_verify_otp(conn, user, booking_id, body)
+                return
+
+        if path == "/api/trucklink/disputes":
+            self._post_trucklink_dispute(conn, user, body)
+            return
+
+        if path == "/api/erp/orders":
+            self._post_erp_order(conn, user, body)
+            return
+
+        if path.startswith("/api/erp/orders/") and path.endswith("/dispatch"):
+            parts = path.split("/")
+            if len(parts) == 6:
+                try:
+                    order_id = int(parts[4])
+                except ValueError:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid order id.")
+                    return
+                self._post_erp_order_dispatch(conn, user, order_id)
+                return
+
+        if path == "/api/erp/contacts":
+            self._post_erp_contact(conn, user, body)
+            return
+
+        if path == "/api/erp/payments":
+            self._post_erp_payment(conn, user, body)
+            return
+
+        if path == "/api/loop/collab/trucks":
+            self._post_collab_truck(conn, user, body)
+            return
+
+        if path == "/api/loop/collab/match":
+            self._post_collab_match(conn, user, body)
+            return
+
+        if path == "/api/loop/collab/combine":
+            self._post_collab_combine(conn, user, body)
+            return
+
+        if path.startswith("/api/loop/collab/bookings/") and path.endswith("/status"):
+            parts = path.split("/")
+            if len(parts) == 7:
+                try:
+                    booking_id = int(parts[5])
+                except ValueError:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid collab booking id.")
+                    return
+                self._post_collab_booking_status(conn, user, booking_id, body)
+                return
 
         self._send_error_json(HTTPStatus.NOT_FOUND, "API route not found.")
 
@@ -1707,9 +2545,17 @@ class Relay360Handler(BaseHTTPRequestHandler):
                 """,
                 (user["id"], provider["id"], provider["name"], connection_type, message, now, now),
             )
+            conn.execute(
+                """
+                INSERT INTO coco_notifications (user_id, category, title, message, is_read, created_at)
+                VALUES (?, 'Connection Request', ?, ?, 0, ?)
+                """,
+                (user["id"], f"Connection Sent: {provider['name']}", message or f"Sent {connection_type} request.", now),
+            )
             row = conn.execute(
                 """
-                SELECT c.*, p.category, p.location, p.price, p.verification_status, p.external_rating
+                SELECT c.*, p.category, p.location, p.price, p.verification_status, p.external_rating,
+                       p.contact_email, p.contact_phone, p.capacity_note
                 FROM connect_connections c
                 JOIN providers p ON p.id = c.provider_id
                 WHERE c.id = ?
@@ -2529,55 +3375,229 @@ class Relay360Handler(BaseHTTPRequestHandler):
         self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
     ) -> None:
         route = str(body.get("route", "")).strip()
+        location_point = str(body.get("location_point", "")).strip()
         issue = str(body.get("issue", "")).strip()
         severity = str(body.get("severity", "Medium")).strip()
         shipment_id = body.get("shipment_id")
 
-        if not route or not issue:
-            self._send_error_json(HTTPStatus.BAD_REQUEST, "Route and issue description are required.")
-            return
         if severity not in ALLOWED_DISRUPTION_SEVERITIES:
             self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid disruption severity.")
             return
 
-        verified_shipment_id = None
+        verified_shipment_id: Optional[int] = None
+        shipment_row: Optional[sqlite3.Row] = None
         if shipment_id is not None and str(shipment_id).strip() != "":
             try:
                 sid = int(shipment_id)
             except (TypeError, ValueError):
                 self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid shipment_id.")
                 return
-            shipment = conn.execute("SELECT * FROM shipments WHERE id = ?", (sid,)).fetchone()
-            if not shipment:
+            shipment_row = conn.execute("SELECT * FROM shipments WHERE id = ?", (sid,)).fetchone()
+            if not shipment_row:
                 self._send_error_json(HTTPStatus.NOT_FOUND, "Shipment not found.")
                 return
-            if user["role"] != "admin" and shipment["user_id"] != user["id"]:
+            if user["role"] != "admin" and shipment_row["user_id"] != user["id"] and shipment_row["operator_user_id"] != user["id"]:
                 self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized for this shipment.")
                 return
             verified_shipment_id = sid
+            if not route:
+                route = shipment_row["route"]
 
-        # Suggest an alternative transporter from providers
-        rescue = conn.execute(
-            "SELECT name FROM providers WHERE category = 'Transporter' ORDER BY id ASC LIMIT 1"
-        ).fetchone()
-        rescue_partner = rescue["name"] if rescue else "Western Transport Services"
+        if not route or not issue:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Route and issue description are required.")
+            return
+
+        hub_map = load_hub_map(conn)
+        if not location_point:
+            orig, _ = self._parse_route_endpoints(route)
+            location_point = orig
+
+        recommendations = self._recommend_rescue_carriers(conn, hub_map, route, location_point, shipment_row)
+        rescue_partner = recommendations[0]["carrier_name"] if recommendations else "Western Transport Services"
+        impacted = self._find_impacted_shipments(conn, user, verified_shipment_id, route, location_point)
+        impacted_count = len(impacted) if impacted else (1 if verified_shipment_id else 0)
+        impacted_summary = (
+            f"{impacted_count} active shipment(s) impacted on {route}: "
+            + ", ".join(f"#{s['id']} ({s['route']})" for s in impacted[:3])
+            if impacted
+            else f"Corridor alert logged on {route}"
+        )
+
+        now = utc_now_iso()
+        inc_code = f"RR-{datetime.now(timezone.utc).year}-{secrets.randbelow(900) + 100}"
 
         with conn:
             cur = conn.execute(
                 """
-                INSERT INTO disruptions (user_id, shipment_id, route, issue, severity, status, rescue_partner, created_at)
-                VALUES (?, ?, ?, ?, ?, 'Open', ?, ?)
+                INSERT INTO disruptions (
+                    user_id, shipment_id, incident_code, route, location_point, issue,
+                    severity, status, rescue_partner, impacted_delivery_count,
+                    impacted_summary, updated_at, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'Reported', ?, ?, ?, ?, ?)
                 """,
-                (user["id"], verified_shipment_id, route, issue, severity, rescue_partner, utc_now_iso()),
+                (
+                    user["id"],
+                    verified_shipment_id,
+                    inc_code,
+                    route,
+                    location_point,
+                    issue,
+                    severity,
+                    rescue_partner,
+                    impacted_count,
+                    impacted_summary,
+                    now,
+                    now,
+                ),
+            )
+            disruption_id = cur.lastrowid
+            self._log_disruption_event(
+                conn,
+                disruption_id,
+                user["name"],
+                "Reported",
+                f"{severity} incident reported at {location_point}: {issue}",
             )
             if verified_shipment_id is not None:
                 conn.execute(
                     "UPDATE shipments SET status = 'Disrupted' WHERE id = ?",
                     (verified_shipment_id,),
                 )
-            row = conn.execute("SELECT * FROM disruptions WHERE id = ?", (cur.lastrowid,)).fetchone()
+                conn.execute(
+                    """
+                    INSERT INTO shipment_tracking_events (
+                        shipment_id, user_id, location, milestone, notes, tracking_mode, created_at
+                    )
+                    VALUES (?, ?, ?, 'Exception / Hold', ?, 'ROUTERESCUE Escalation', ?)
+                    """,
+                    (
+                        verified_shipment_id,
+                        user["id"],
+                        location_point,
+                        f"[{inc_code}] {severity}: {issue}",
+                        now,
+                    ),
+                )
 
-        self._send_json(HTTPStatus.CREATED, {"disruption": _row_to_dict(row)})
+            notif_level = "Critical" if severity == "Critical" else ("Warning" if severity == "High" else "Info")
+            self._emit_disruption_notification(
+                conn,
+                disruption_id,
+                user["id"],
+                notif_level,
+                f"{severity.upper()} Disruption {inc_code}: {route}",
+                f"{issue} · Suggested rescue: {rescue_partner} ({impacted_count} delivery impact).",
+            )
+            row = conn.execute("SELECT * FROM disruptions WHERE id = ?", (disruption_id,)).fetchone()
+            enriched = self._enrich_disruption_row(conn, user, hub_map, row)
+
+        self._send_json(HTTPStatus.CREATED, {"disruption": enriched})
+
+    def _post_disruption_assign(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, disruption_id: int, body: dict[str, Any]
+    ) -> None:
+        disruption = conn.execute("SELECT * FROM disruptions WHERE id = ?", (disruption_id,)).fetchone()
+        if not disruption:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Disruption record not found.")
+            return
+        if user["role"] != "admin" and disruption["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to assign rescue carrier.")
+            return
+
+        carrier_name = str(body.get("carrier_name", "")).strip()
+        vehicle_code = str(body.get("vehicle_code", "")).strip() or f"RSC-{disruption_id:03d}"
+        notes = str(body.get("notes", "")).strip()
+        raw_cid = body.get("carrier_id")
+        carrier_id: Optional[int] = None
+        if raw_cid is not None and str(raw_cid).strip() != "":
+            try:
+                carrier_id = int(raw_cid)
+                prow = conn.execute("SELECT id, name FROM providers WHERE id = ?", (carrier_id,)).fetchone()
+                if prow and not carrier_name:
+                    carrier_name = prow["name"]
+            except (TypeError, ValueError):
+                carrier_id = None
+
+        if not carrier_name:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Rescue carrier name is required.")
+            return
+
+        now = utc_now_iso()
+        with conn:
+            conn.execute(
+                """
+                UPDATE disruptions
+                SET assigned_carrier_id = ?, assigned_carrier_name = ?, assigned_vehicle_code = ?,
+                    rescue_partner = ?, status = 'Rescue Assigned', updated_at = ?
+                WHERE id = ?
+                """,
+                (carrier_id, carrier_name, vehicle_code, carrier_name, now, disruption_id),
+            )
+            self._log_disruption_event(
+                conn,
+                disruption_id,
+                user["name"],
+                "Rescue Assigned",
+                f"Confirmed rescue carrier: {carrier_name} ({vehicle_code}). {notes}".strip(),
+            )
+            if disruption["shipment_id"] is not None:
+                conn.execute(
+                    "UPDATE shipments SET partner_name = ? WHERE id = ?",
+                    (carrier_name, disruption["shipment_id"]),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO shipment_tracking_events (
+                        shipment_id, user_id, location, milestone, notes, tracking_mode, created_at
+                    )
+                    VALUES (?, ?, ?, 'In Transit', ?, 'ROUTERESCUE Relief Dispatch', ?)
+                    """,
+                    (
+                        disruption["shipment_id"],
+                        disruption["user_id"],
+                        disruption["location_point"] or disruption["route"],
+                        f"Rescue carrier {carrier_name} ({vehicle_code}) assigned for handoff.",
+                        now,
+                    ),
+                )
+            self._emit_disruption_notification(
+                conn,
+                disruption_id,
+                disruption["user_id"],
+                "Info",
+                f"Rescue Assigned: {disruption['incident_code'] or ('#' + str(disruption_id))}",
+                f"Confirmed {carrier_name} ({vehicle_code}) on {disruption['route']}.",
+            )
+            row = conn.execute("SELECT * FROM disruptions WHERE id = ?", (disruption_id,)).fetchone()
+            hub_map = load_hub_map(conn)
+            enriched = self._enrich_disruption_row(conn, user, hub_map, row)
+
+        self._send_json(HTTPStatus.OK, {"disruption": enriched})
+
+    def _post_disruption_notification_read(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, notif_id: int
+    ) -> None:
+        row = conn.execute("SELECT * FROM disruption_notifications WHERE id = ?", (notif_id,)).fetchone()
+        if not row:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Notification not found.")
+            return
+        if user["role"] != "admin" and row["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized.")
+            return
+        with conn:
+            conn.execute("UPDATE disruption_notifications SET is_read = 1 WHERE id = ?", (notif_id,))
+        self._send_json(HTTPStatus.OK, {"read": True, "id": notif_id})
+
+    def _post_disruption_notifications_read_all(
+        self, conn: sqlite3.Connection, user: sqlite3.Row
+    ) -> None:
+        with conn:
+            if user["role"] == "admin":
+                conn.execute("UPDATE disruption_notifications SET is_read = 1")
+            else:
+                conn.execute("UPDATE disruption_notifications SET is_read = 1 WHERE user_id = ?", (user["id"],))
+        self._send_json(HTTPStatus.OK, {"readAll": True})
 
     # ---------- PATCH Handlers ----------
 
@@ -2618,6 +3638,16 @@ class Relay360Handler(BaseHTTPRequestHandler):
             self._patch_disruption(conn, user, disruption_id, body)
             return
 
+        if path.startswith("/api/complaints/"):
+            raw_id = path[len("/api/complaints/"):]
+            try:
+                complaint_id = int(raw_id)
+            except ValueError:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid complaint id.")
+                return
+            self._patch_complaint(conn, user, complaint_id, body)
+            return
+
         if path.startswith("/api/providers/") and path.endswith("/verification"):
             if not self._require_admin(user):
                 return
@@ -2640,6 +3670,16 @@ class Relay360Handler(BaseHTTPRequestHandler):
             self._patch_connection(conn, user, conn_id, body)
             return
 
+        if path.startswith("/api/coco/coordination/"):
+            raw_id = path[len("/api/coco/coordination/"):]
+            try:
+                task_id = int(raw_id)
+            except ValueError:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid coordination task id.")
+                return
+            self._patch_coco_coordination(conn, user, task_id, body)
+            return
+
         if path.startswith("/api/connect/documents/"):
             raw_id = path[len("/api/connect/documents/"):]
             try:
@@ -2658,6 +3698,16 @@ class Relay360Handler(BaseHTTPRequestHandler):
                 self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid telemetry id.")
                 return
             self._patch_telemetry(conn, user, telemetry_id, body)
+            return
+
+        if path.startswith("/api/connect/milestones/"):
+            raw_id = path[len("/api/connect/milestones/"):]
+            try:
+                milestone_id = int(raw_id)
+            except ValueError:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid milestone id.")
+                return
+            self._patch_project_milestone(conn, user, milestone_id, body)
             return
 
         self._send_error_json(HTTPStatus.NOT_FOUND, "API route not found.")
@@ -2786,16 +3836,31 @@ class Relay360Handler(BaseHTTPRequestHandler):
         if status not in ALLOWED_CONNECTION_STATUSES:
             self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid connection status.")
             return
-        if user["role"] != "admin" and status in {"Connected", "Declined"}:
+        if user["role"] != "admin" and status in {"Connected", "Accepted", "Declined", "Rejected"}:
             self._send_error_json(
-                HTTPStatus.FORBIDDEN, "Only admins can mark a connection Connected or Declined."
+                HTTPStatus.FORBIDDEN, "Only admins can mark a connection Connected/Accepted or Declined/Rejected."
             )
             return
 
+        # Keep stored status normalized for existing ecosystem views when Accepted/Rejected sent
+        db_status = "Connected" if status == "Accepted" else ("Declined" if status == "Rejected" else status)
+        now = utc_now_iso()
         with conn:
             conn.execute(
                 "UPDATE connect_connections SET status = ?, updated_at = ? WHERE id = ?",
-                (status, utc_now_iso(), conn_id),
+                (db_status, now, conn_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO coco_notifications (user_id, category, title, message, is_read, created_at)
+                VALUES (?, 'Connection Request', ?, ?, 0, ?)
+                """,
+                (
+                    row["user_id"],
+                    f"Connection {db_status}: {row['provider_name']}",
+                    f"Partnership status updated to {db_status}.",
+                    now,
+                ),
             )
             updated = conn.execute(
                 "SELECT * FROM connect_connections WHERE id = ?", (conn_id,)
@@ -2862,21 +3927,57 @@ class Relay360Handler(BaseHTTPRequestHandler):
             self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid disruption status.")
             return
 
+        resolution_notes = str(body.get("resolution_notes", disruption["resolution_notes"] or "")).strip()
+        location_point = str(body.get("location_point", disruption["location_point"] or "")).strip()
+        now = utc_now_iso()
+        resolved_at = now if status == "Resolved" else disruption["resolved_at"]
+
         with conn:
             conn.execute(
-                "UPDATE disruptions SET status = ? WHERE id = ?",
-                (status, disruption_id),
+                """
+                UPDATE disruptions
+                SET status = ?, resolution_notes = ?, location_point = ?, updated_at = ?, resolved_at = ?
+                WHERE id = ?
+                """,
+                (status, resolution_notes, location_point, now, resolved_at, disruption_id),
             )
-            if status == "Resolved" and disruption["shipment_id"] is not None:
+            self._log_disruption_event(
+                conn,
+                disruption_id,
+                user["name"],
+                status,
+                resolution_notes or f"Incident status transitioned to {status}.",
+            )
+            if status in {"In Transit", "Resolved"} and disruption["shipment_id"] is not None:
                 conn.execute(
                     "UPDATE shipments SET status = 'In Transit' WHERE id = ?",
                     (disruption["shipment_id"],),
                 )
+            if status == "Resolved":
+                self._emit_disruption_notification(
+                    conn,
+                    disruption_id,
+                    disruption["user_id"],
+                    "Info",
+                    f"Resolved: {disruption['incident_code'] or ('#' + str(disruption_id))}",
+                    f"{disruption['route']} cleared and active deliveries resumed.",
+                )
+            elif status == "In Transit":
+                self._emit_disruption_notification(
+                    conn,
+                    disruption_id,
+                    disruption["user_id"],
+                    "Info",
+                    f"Rescue In Transit: {disruption['incident_code'] or ('#' + str(disruption_id))}",
+                    f"Relief vehicle active on {disruption['route']}.",
+                )
             updated = conn.execute(
                 "SELECT * FROM disruptions WHERE id = ?", (disruption_id,)
             ).fetchone()
+            hub_map = load_hub_map(conn)
+            enriched = self._enrich_disruption_row(conn, user, hub_map, updated)
 
-        self._send_json(HTTPStatus.OK, {"disruption": _row_to_dict(updated)})
+        self._send_json(HTTPStatus.OK, {"disruption": enriched})
 
     def _patch_telemetry(
         self, conn: sqlite3.Connection, user: sqlite3.Row, telemetry_id: int, body: dict[str, Any]
@@ -4019,6 +5120,869 @@ class Relay360Handler(BaseHTTPRequestHandler):
             conn.execute("UPDATE loop_alerts SET is_read = 1 WHERE id = ?", (alert_id,))
         self._send_json(HTTPStatus.OK, {"read": True, "id": alert_id})
 
+    # ---------- TRUCKLINK MSME (Live Map Booking, Ethical Pricing, OTP/e-POD & ERP) ----------
+
+    def _compute_trucklink_quote(
+        self,
+        truck: sqlite3.Row,
+        distance_km: float,
+        weight_tonnes: float,
+        material_type: str,
+        booking_mode: str,
+        stops_count: int = 0,
+    ) -> dict[str, Any]:
+        is_hazardous = material_type.strip().lower() == "chemicals"
+        cap = float(truck["capacity_tonnes"])
+        overloaded = weight_tonnes > cap
+        hazmat_ok = "hazmat-ok" in str(truck["permits"] or "").lower()
+
+        dist = max(4.0, float(distance_km))
+        # Shared load pays only for tonnage share (minimum 15% utilization floor for fairness)
+        if booking_mode == "shared":
+            share_ratio = max(0.18, min(1.0, weight_tonnes / max(0.5, cap)))
+            raw_base = int(round(dist * float(truck["base_rate_per_km"]) * share_ratio))
+        else:
+            raw_base = int(round(dist * float(truck["base_rate_per_km"])))
+
+        raw_base = max(450, raw_base + stops_count * 250)
+        if is_hazardous:
+            raw_base = int(round(raw_base * 1.15))
+
+        # Ethical Fair-Price Cap: zero surge exploitation, capped at ₹48/km/truck or ₹16/ton/km
+        fair_ceiling = int(round(dist * float(truck["base_rate_per_km"]) * 1.12 + stops_count * 250))
+        price_cap_applied = raw_base > fair_ceiling
+        base_fare = min(raw_base, fair_ceiling)
+
+        toll_charges = 650 if dist >= 60 else (120 if dist >= 18 else 0)
+        loading_charges = int(round(weight_tonnes * 180))
+        subtotal = base_fare + toll_charges + loading_charges
+        gst_amount = int(round(subtotal * 0.05))  # 5% GTA MSME GST rate
+        total_amount = subtotal + gst_amount
+
+        rate_per_ton = round(total_amount / max(0.1, weight_tonnes), 2)
+        rate_per_km = round(total_amount / max(1.0, dist), 2)
+        driver_guarantee = max(int(truck["min_driver_guarantee"]), int(round(base_fare * 0.82)))
+
+        return {
+            "truckId": truck["id"],
+            "truckCode": truck["truck_code"],
+            "vehicleType": truck["vehicle_type"],
+            "capacityTonnes": cap,
+            "volumeCbm": float(truck["volume_cbm"]),
+            "driverName": truck["driver_name"],
+            "driverRating": float(truck["driver_rating"]),
+            "kycVerified": bool(truck["kyc_verified"]),
+            "rcVerified": bool(truck["rc_verified"]),
+            "insuranceValid": bool(truck["insurance_valid"]),
+            "permits": truck["permits"],
+            "lat": float(truck["lat"]),
+            "lon": float(truck["lon"]),
+            "headingDeg": int(truck["heading_deg"]),
+            "etaMinutes": int(truck["eta_minutes"]),
+            "hubArea": truck["hub_area"],
+            "overloaded": overloaded,
+            "isHazardous": is_hazardous,
+            "hazmatCompliant": (not is_hazardous) or hazmat_ok,
+            "distanceKm": round(dist, 1),
+            "baseFare": base_fare,
+            "tollCharges": toll_charges,
+            "loadingCharges": loading_charges,
+            "gstAmount": gst_amount,
+            "totalAmount": total_amount,
+            "priceCapApplied": price_cap_applied,
+            "surgeMultiplier": 1.0,
+            "ratePerTon": rate_per_ton,
+            "ratePerKm": rate_per_km,
+            "driverPayoutGuarantee": driver_guarantee,
+        }
+
+    def _get_trucklink_nearby(
+        self, conn: sqlite3.Connection, query: dict[str, list[str]]
+    ) -> None:
+        route_mode = (query.get("route_mode", ["intracity"])[0] or "intracity").strip().lower()
+        booking_mode = (query.get("booking_mode", ["shared"])[0] or "shared").strip().lower()
+        material_type = (query.get("material_type", ["Textiles"])[0] or "Textiles").strip()
+        pickup_addr = (query.get("pickup", ["Wing-E1, E/1, Malad West, Mumbai"])[0] or "Wing-E1, E/1, Malad West, Mumbai").strip()
+        drop_addr = (query.get("drop", ["Bhiwandi Logistics Park, Thane"])[0] or "Bhiwandi Logistics Park, Thane").strip()
+        try:
+            weight_tonnes = max(0.1, float(query.get("weight_tonnes", ["1.5"])[0] or 1.5))
+        except ValueError:
+            weight_tonnes = 1.5
+        try:
+            stops_count = max(0, int(query.get("stops_count", ["0"])[0] or 0))
+        except ValueError:
+            stops_count = 0
+
+        if route_mode == "intercity":
+            distance_km = 152.0
+            pickup_coords = [19.1864, 72.8484]
+            drop_coords = [18.5204, 73.8567]
+            route_points = [
+                [19.1864, 72.8484],
+                [19.0330, 73.0297],  # Navi Mumbai / Vashi
+                [18.7557, 73.4091],  # Lonavala Expressway
+                [18.5204, 73.8567],  # Pune
+            ]
+        else:
+            distance_km = 28.5
+            pickup_coords = [19.1864, 72.8484]  # Malad West
+            drop_coords = [19.2813, 73.0483]    # Bhiwandi
+            route_points = [
+                [19.1864, 72.8484],
+                [19.2183, 72.9781],  # Thane Ghodbunder
+                [19.2813, 73.0483],  # Bhiwandi
+            ]
+
+        trucks = conn.execute("SELECT * FROM nearby_trucks ORDER BY capacity_tonnes ASC").fetchall()
+        quoted_trucks = [
+            self._compute_trucklink_quote(
+                t, distance_km, weight_tonnes, material_type, booking_mode, stops_count
+            )
+            for t in trucks
+        ]
+
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "routeMode": route_mode,
+                "bookingMode": booking_mode,
+                "materialType": material_type,
+                "isHazardous": material_type.strip().lower() == "chemicals",
+                "weightTonnes": weight_tonnes,
+                "distanceKm": distance_km,
+                "pickup": {"address": pickup_addr, "coords": pickup_coords},
+                "drop": {"address": drop_addr, "coords": drop_coords},
+                "routePoints": route_points,
+                "trucks": quoted_trucks,
+            },
+        )
+
+    def _get_trucklink_bookings(self, conn: sqlite3.Connection, user: sqlite3.Row) -> None:
+        if user["role"] in ("admin", "operator"):
+            rows = conn.execute("SELECT * FROM trucklink_bookings ORDER BY id DESC").fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM trucklink_bookings WHERE user_id = ? ORDER BY id DESC",
+                (user["id"],),
+            ).fetchall()
+        self._send_json(HTTPStatus.OK, {"bookings": [_row_to_dict(r) for r in rows]})
+
+    def _post_trucklink_booking(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        try:
+            truck_id = int(body.get("truck_id"))
+            weight_tonnes = float(body.get("weight_tonnes", 0))
+        except (TypeError, ValueError):
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Valid truck_id and weight_tonnes are required.")
+            return
+
+        truck = conn.execute("SELECT * FROM nearby_trucks WHERE id = ?", (truck_id,)).fetchone()
+        if not truck:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Selected truck not found.")
+            return
+
+        if weight_tonnes <= 0:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Weight must be greater than 0.")
+            return
+        if weight_tonnes > float(truck["capacity_tonnes"]):
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                f"Overload blocked: {weight_tonnes}t exceeds {truck['vehicle_type']} legal capacity ({truck['capacity_tonnes']}t).",
+            )
+            return
+
+        material_type = str(body.get("material_type", "Textiles")).strip() or "Textiles"
+        is_hazardous = material_type.lower() == "chemicals"
+        if is_hazardous:
+            if not body.get("hazardous_declared"):
+                self._send_error_json(
+                    HTTPStatus.BAD_REQUEST,
+                    "Hazardous compliance declaration is required for Chemicals.",
+                )
+                return
+            if "hazmat-ok" not in str(truck["permits"] or "").lower():
+                self._send_error_json(
+                    HTTPStatus.BAD_REQUEST,
+                    f"{truck['truck_code']} lacks a HAZMAT-OK permit for Chemical cargo. Select a HAZMAT-verified truck.",
+                )
+                return
+
+        pickup_addr = str(body.get("pickup_address", "Wing-E1, E/1, Malad West, Mumbai")).strip()
+        drop_addr = str(body.get("drop_address", "MIDC Chakan, Pune")).strip()
+        stops = body.get("stops", [])
+        if not isinstance(stops, list):
+            stops = []
+        route_mode = str(body.get("route_mode", "intracity")).strip().lower()
+        booking_mode = str(body.get("booking_mode", "shared")).strip().lower()
+        dimensions_note = str(body.get("dimensions_note", "")).strip()
+        payment_method = str(body.get("payment_method", "UPI")).strip() or "UPI"
+        order_id = body.get("order_id")
+
+        distance_km = 152.0 if route_mode == "intercity" else 28.5
+        quote = self._compute_trucklink_quote(
+            truck, distance_km, weight_tonnes, material_type, booking_mode, len(stops)
+        )
+
+        pickup_otp = f"{secrets.randbelow(9000) + 1000}"
+        drop_otp = f"{secrets.randbelow(9000) + 1000}"
+        now = utc_now_iso()
+        route_label = f"{pickup_addr.split(',')[0]} → {drop_addr.split(',')[0]}"
+
+        with conn:
+            cur_ship = conn.execute(
+                """
+                INSERT INTO shipments (
+                    user_id, route, status, partner_name, goods_type, medium,
+                    distance_km, rate_per_km, total_charge, pickup_location, drop_location,
+                    weight_tonnes, vehicle_type, created_at
+                )
+                VALUES (?, ?, 'Processing', ?, ?, 'Road', ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    user["id"], route_label, f"{truck['driver_name']} ({truck['truck_code']})",
+                    material_type, distance_km, quote["ratePerKm"], quote["totalAmount"],
+                    pickup_addr, drop_addr, weight_tonnes, truck["vehicle_type"], now,
+                ),
+            )
+            ship_id = cur_ship.lastrowid
+            create_default_telemetry_row(
+                conn, ship_id, user["id"], route_label, material_type, "Road", distance_km
+            )
+
+            cur_bk = conn.execute(
+                """
+                INSERT INTO trucklink_bookings (
+                    user_id, shipment_id, truck_id, truck_code, vehicle_type, driver_name,
+                    pickup_address, drop_address, stops_json, route_mode, material_type,
+                    is_hazardous, weight_tonnes, dimensions_note, booking_mode, distance_km,
+                    base_fare, toll_charges, loading_charges, gst_amount, total_amount,
+                    price_cap_applied, rate_per_ton, rate_per_km, driver_payout_guarantee,
+                    pickup_otp, drop_otp, status, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Confirmed', ?)
+                """,
+                (
+                    user["id"], ship_id, truck["id"], truck["truck_code"], truck["vehicle_type"],
+                    truck["driver_name"], pickup_addr, drop_addr, json.dumps(stops), route_mode,
+                    material_type, 1 if is_hazardous else 0, weight_tonnes, dimensions_note,
+                    booking_mode, distance_km, quote["baseFare"], quote["tollCharges"],
+                    quote["loadingCharges"], quote["gstAmount"], quote["totalAmount"],
+                    1 if quote["priceCapApplied"] else 0, quote["ratePerTon"], quote["ratePerKm"],
+                    quote["driverPayoutGuarantee"], pickup_otp, drop_otp, now,
+                ),
+            )
+            bk_id = cur_bk.lastrowid
+
+            # Generate GST Invoice, LR/Bilty, Challan & E-Way Bill in ERP
+            taxable = quote["totalAmount"] - quote["gstAmount"]
+            cur_inv = conn.execute(
+                """
+                INSERT INTO erp_invoices (
+                    user_id, booking_id, invoice_no, lr_bilty_no, challan_no, eway_bill_no,
+                    party_name, taxable_amount, gst_amount, total_amount, payment_status, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    user["id"], bk_id, f"GST-TL-{bk_id:04d}", f"LR-{bk_id:05d}",
+                    f"CHL-{bk_id:04d}", f"EWB-TL-{bk_id:04d}", user["business_name"],
+                    taxable, quote["gstAmount"], quote["totalAmount"],
+                    "Paid" if payment_method in ("UPI", "MSME Wallet") else "Credit Net-15", now,
+                ),
+            )
+            inv_id = cur_inv.lastrowid
+
+            conn.execute(
+                """
+                INSERT INTO erp_payments (user_id, booking_id, invoice_id, method, amount, reference_id, reconciled, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+                """,
+                (
+                    user["id"], bk_id, inv_id, payment_method, quote["totalAmount"],
+                    f"TXN-{payment_method[:3].upper()}-{bk_id:04d}",
+                    "Settled" if payment_method in ("UPI", "MSME Wallet") else "Credit Scheduled",
+                    now,
+                ),
+            )
+
+            if order_id:
+                conn.execute(
+                    "UPDATE erp_orders SET order_status = 'Dispatched', shipment_id = ? WHERE id = ? AND user_id = ?",
+                    (ship_id, int(order_id), user["id"]),
+                )
+
+            booking_row = conn.execute("SELECT * FROM trucklink_bookings WHERE id = ?", (bk_id,)).fetchone()
+            invoice_row = conn.execute("SELECT * FROM erp_invoices WHERE id = ?", (inv_id,)).fetchone()
+
+        self._send_json(
+            HTTPStatus.CREATED,
+            {
+                "booking": _row_to_dict(booking_row),
+                "invoice": _row_to_dict(invoice_row),
+                "quote": quote,
+            },
+        )
+
+    def _post_trucklink_verify_otp(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, booking_id: int, body: dict[str, Any]
+    ) -> None:
+        bk = conn.execute("SELECT * FROM trucklink_bookings WHERE id = ?", (booking_id,)).fetchone()
+        if not bk:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Booking not found.")
+            return
+        if user["role"] not in ("admin", "operator") and bk["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized.")
+            return
+
+        stage = str(body.get("stage", "")).strip().lower()
+        otp = str(body.get("otp", "")).strip()
+
+        if stage == "pickup":
+            if otp != bk["pickup_otp"]:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid Pickup OTP.")
+                return
+            with conn:
+                conn.execute(
+                    "UPDATE trucklink_bookings SET pickup_verified = 1, status = 'In Transit' WHERE id = ?",
+                    (booking_id,),
+                )
+                if bk["shipment_id"]:
+                    conn.execute("UPDATE shipments SET status = 'In Transit' WHERE id = ?", (bk["shipment_id"],))
+        elif stage == "drop":
+            if otp != bk["drop_otp"]:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid Drop OTP.")
+                return
+            receiver = str(body.get("epod_receiver", "")).strip() or "Verified Receiver"
+            notes = str(body.get("epod_notes", "Signed e-POD captured cleanly")).strip()
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE trucklink_bookings
+                    SET drop_verified = 1, epod_receiver = ?, epod_notes = ?, status = 'Delivered'
+                    WHERE id = ?
+                    """,
+                    (receiver, notes, booking_id),
+                )
+                if bk["shipment_id"]:
+                    conn.execute("UPDATE shipments SET status = 'Delivered' WHERE id = ?", (bk["shipment_id"],))
+                conn.execute(
+                    "UPDATE erp_orders SET order_status = 'Delivered' WHERE shipment_id = ?",
+                    (bk["shipment_id"],),
+                )
+        else:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "stage must be 'pickup' or 'drop'.")
+            return
+
+        updated = conn.execute("SELECT * FROM trucklink_bookings WHERE id = ?", (booking_id,)).fetchone()
+        self._send_json(HTTPStatus.OK, {"booking": _row_to_dict(updated)})
+
+    def _get_trucklink_disputes(self, conn: sqlite3.Connection, user: sqlite3.Row) -> None:
+        if user["role"] == "admin":
+            rows = conn.execute("SELECT * FROM trucklink_disputes ORDER BY id DESC").fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM trucklink_disputes WHERE user_id = ? ORDER BY id DESC",
+                (user["id"],),
+            ).fetchall()
+        self._send_json(HTTPStatus.OK, {"disputes": [_row_to_dict(r) for r in rows]})
+
+    def _post_trucklink_dispute(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        category = str(body.get("category", "Fair Billing / Rate")).strip()
+        description = str(body.get("description", "")).strip()
+        booking_id = body.get("booking_id")
+        if not description:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Dispute description is required.")
+            return
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO trucklink_disputes (user_id, booking_id, category, description, status, created_at)
+                VALUES (?, ?, ?, ?, 'Open', ?)
+                """,
+                (user["id"], int(booking_id) if booking_id else None, category, description, utc_now_iso()),
+            )
+            row = conn.execute("SELECT * FROM trucklink_disputes WHERE id = ?", (cur.lastrowid,)).fetchone()
+        self._send_json(HTTPStatus.CREATED, {"dispute": _row_to_dict(row)})
+
+    def _get_erp_overview(self, conn: sqlite3.Connection, user: sqlite3.Row) -> None:
+        where_u = "" if user["role"] == "admin" else "WHERE user_id = ?"
+        params: tuple[Any, ...] = () if user["role"] == "admin" else (user["id"],)
+
+        orders = [_row_to_dict(r) for r in conn.execute(f"SELECT * FROM erp_orders {where_u} ORDER BY id DESC", params).fetchall()]
+        contacts = [_row_to_dict(r) for r in conn.execute(f"SELECT * FROM erp_contacts {where_u} ORDER BY id DESC", params).fetchall()]
+        invoices = [_row_to_dict(r) for r in conn.execute(f"SELECT * FROM erp_invoices {where_u} ORDER BY id DESC", params).fetchall()]
+        payments = [_row_to_dict(r) for r in conn.execute(f"SELECT * FROM erp_payments {where_u} ORDER BY id DESC", params).fetchall()]
+        bookings = [_row_to_dict(r) for r in conn.execute(f"SELECT * FROM trucklink_bookings {where_u} ORDER BY id DESC", params).fetchall()]
+
+        total_spend = sum(int(b["total_amount"]) for b in bookings) + sum(int(i["total_amount"]) for i in invoices if not i["booking_id"])
+        total_tons = sum(float(b["weight_tonnes"]) for b in bookings)
+        total_km = sum(float(b["distance_km"]) for b in bookings)
+        delivered = sum(1 for b in bookings if b["status"] == "Delivered")
+        on_time_pct = round((delivered / len(bookings)) * 100) if bookings else 100
+
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "orders": orders,
+                "contacts": contacts,
+                "invoices": invoices,
+                "payments": payments,
+                "reports": {
+                    "monthlyLogisticsExpense": total_spend,
+                    "costPerTon": round(total_spend / total_tons, 2) if total_tons > 0 else 0,
+                    "costPerKm": round(total_spend / total_km, 2) if total_km > 0 else 0,
+                    "onTimeDeliveryPct": on_time_pct,
+                    "totalTonnesShipped": round(total_tons, 2),
+                },
+            },
+        )
+
+    def _post_erp_order(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        customer_name = str(body.get("customer_name", "")).strip()
+        sku = str(body.get("sku", "SKU-GEN-01")).strip()
+        material_type = str(body.get("material_type", "Textiles")).strip()
+        pickup_addr = str(body.get("pickup_address", "Wing-E1, E/1, Malad West, Mumbai")).strip()
+        drop_addr = str(body.get("drop_address", "MIDC Chakan, Pune")).strip()
+        try:
+            qty = int(body.get("quantity_units", 10))
+            weight = float(body.get("weight_tonnes", 1.5))
+        except (TypeError, ValueError):
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid quantity or weight.")
+            return
+        if not customer_name or weight <= 0:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Customer name and positive weight required.")
+            return
+        order_no = f"SO-2026-{secrets.randbelow(900) + 100}"
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO erp_orders (
+                    user_id, order_no, customer_name, sku, material_type,
+                    quantity_units, weight_tonnes, pickup_address, drop_address,
+                    order_status, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Inventory Ready', ?)
+                """,
+                (user["id"], order_no, customer_name, sku, material_type, qty, weight, pickup_addr, drop_addr, utc_now_iso()),
+            )
+            row = conn.execute("SELECT * FROM erp_orders WHERE id = ?", (cur.lastrowid,)).fetchone()
+        self._send_json(HTTPStatus.CREATED, {"order": _row_to_dict(row)})
+
+    def _post_erp_order_dispatch(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, order_id: int
+    ) -> None:
+        order = conn.execute("SELECT * FROM erp_orders WHERE id = ?", (order_id,)).fetchone()
+        if not order:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Sales order not found.")
+            return
+        if user["role"] != "admin" and order["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized.")
+            return
+        now = utc_now_iso()
+        route = f"{order['pickup_address'].split(',')[0]} → {order['drop_address'].split(',')[0]}"
+        with conn:
+            cur_ship = conn.execute(
+                """
+                INSERT INTO shipments (
+                    user_id, route, status, partner_name, goods_type, medium,
+                    distance_km, rate_per_km, total_charge, pickup_location, drop_location,
+                    weight_tonnes, created_at
+                )
+                VALUES (?, ?, 'Processing', 'TruckLink MSME Dispatch', ?, 'Road', 152, 28.0, 4256, ?, ?, ?, ?)
+                """,
+                (user["id"], route, order["material_type"], order["pickup_address"], order["drop_address"], order["weight_tonnes"], now),
+            )
+            ship_id = cur_ship.lastrowid
+            create_default_telemetry_row(conn, ship_id, user["id"], route, order["material_type"], "Road", 152)
+            conn.execute(
+                "UPDATE erp_orders SET order_status = 'Dispatched', shipment_id = ? WHERE id = ?",
+                (ship_id, order_id),
+            )
+            updated_order = conn.execute("SELECT * FROM erp_orders WHERE id = ?", (order_id,)).fetchone()
+        self._send_json(HTTPStatus.OK, {"order": _row_to_dict(updated_order), "shipmentId": ship_id})
+
+    def _post_erp_contact(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        name = str(body.get("name", "")).strip()
+        ctype = str(body.get("contact_type", "Customer")).strip()
+        gstin = str(body.get("gstin", "")).strip()
+        phone = str(body.get("phone", "")).strip()
+        address = str(body.get("address", "")).strip()
+        city = str(body.get("city", "")).strip()
+        if not name or not address or not city:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Name, address, and city are required.")
+            return
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO erp_contacts (user_id, name, contact_type, gstin, phone, address, city, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (user["id"], name, ctype, gstin, phone, address, city, utc_now_iso()),
+            )
+            row = conn.execute("SELECT * FROM erp_contacts WHERE id = ?", (cur.lastrowid,)).fetchone()
+        self._send_json(HTTPStatus.CREATED, {"contact": _row_to_dict(row)})
+
+    def _post_erp_payment(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        try:
+            invoice_id = int(body.get("invoice_id"))
+        except (TypeError, ValueError):
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "invoice_id is required.")
+            return
+        inv = conn.execute("SELECT * FROM erp_invoices WHERE id = ?", (invoice_id,)).fetchone()
+        if not inv:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Invoice not found.")
+            return
+        if user["role"] != "admin" and inv["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized.")
+            return
+        method = str(body.get("method", "UPI")).strip() or "UPI"
+        ref_id = f"TXN-{method[:3].upper()}-{secrets.randbelow(90000) + 10000}"
+        with conn:
+            conn.execute("UPDATE erp_invoices SET payment_status = 'Paid' WHERE id = ?", (invoice_id,))
+            cur = conn.execute(
+                """
+                INSERT INTO erp_payments (user_id, booking_id, invoice_id, method, amount, reference_id, reconciled, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 1, 'Settled', ?)
+                """,
+                (user["id"], inv["booking_id"], invoice_id, method, inv["total_amount"], ref_id, utc_now_iso()),
+            )
+            pay_row = conn.execute("SELECT * FROM erp_payments WHERE id = ?", (cur.lastrowid,)).fetchone()
+        self._send_json(HTTPStatus.CREATED, {"payment": _row_to_dict(pay_row)})
+
+    # ---------- MODE A & MODE B: SMART CARGO & MULTI-TRANSPORT COLLABORATION ----------
+
+    def _get_collab_overview(self, conn: sqlite3.Connection, user: sqlite3.Row) -> None:
+        trucks = [
+            _row_to_dict(r)
+            for r in conn.execute(
+                "SELECT * FROM transport_company_trucks ORDER BY id DESC"
+            ).fetchall()
+        ]
+        if user["role"] in ("admin", "operator"):
+            bookings = [
+                _row_to_dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT b.*, t.company_name AS company_a_name, t.truck_code,
+                           t.vehicle_type, t.route AS truck_route, t.available_capacity_tonnes
+                    FROM shared_cargo_bookings b
+                    JOIN transport_company_trucks t ON t.id = b.company_truck_id
+                    ORDER BY b.id DESC
+                    """
+                ).fetchall()
+            ]
+        else:
+            bookings = [
+                _row_to_dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT b.*, t.company_name AS company_a_name, t.truck_code,
+                           t.vehicle_type, t.route AS truck_route, t.available_capacity_tonnes
+                    FROM shared_cargo_bookings b
+                    JOIN transport_company_trucks t ON t.id = b.company_truck_id
+                    WHERE b.user_id = ? OR t.user_id = ?
+                    ORDER BY b.id DESC
+                    """,
+                    (user["id"], user["id"]),
+                ).fetchall()
+            ]
+        self._send_json(HTTPStatus.OK, {"companyTrucks": trucks, "sharedBookings": bookings})
+
+    def _post_collab_truck(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        company_name = str(body.get("company_name", "")).strip() or user["business_name"]
+        truck_code = str(body.get("truck_code", "")).strip()
+        vehicle_type = str(body.get("vehicle_type", "14ft Eicher")).strip()
+        current_location = str(body.get("current_location", "")).strip()
+        route = str(body.get("route", "")).strip()
+        destination = str(body.get("destination", "")).strip()
+        departure_time = str(body.get("departure_time", "Today 19:00")).strip() or "Today 19:00"
+
+        try:
+            total_cap = float(body.get("total_capacity_tonnes", 0))
+            occupied = float(body.get("occupied_tonnes", 0))
+            rate_per_ton = int(body.get("rate_per_ton", 2000))
+        except (TypeError, ValueError):
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid numeric capacity or rate.")
+            return
+
+        if not truck_code or not current_location or not destination:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Truck code, current location, and destination are required.")
+            return
+        if total_cap <= 0 or occupied < 0 or occupied >= total_cap:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "Occupied load must be >= 0 and strictly less than total truck capacity so extra space is available.",
+            )
+            return
+
+        avail = round(total_cap - occupied, 2)
+        if not route:
+            route = f"{current_location} → {destination}"
+
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO transport_company_trucks (
+                    user_id, company_name, truck_code, vehicle_type,
+                    total_capacity_tonnes, occupied_tonnes, available_capacity_tonnes,
+                    current_location, route, destination, rate_per_ton,
+                    departure_time, status, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Space Available', ?)
+                """,
+                (
+                    user["id"], company_name, truck_code, vehicle_type,
+                    total_cap, occupied, avail, current_location, route,
+                    destination, max(500, rate_per_ton), departure_time, utc_now_iso(),
+                ),
+            )
+            row = conn.execute("SELECT * FROM transport_company_trucks WHERE id = ?", (cur.lastrowid,)).fetchone()
+        self._send_json(HTTPStatus.CREATED, {"truck": _row_to_dict(row)})
+
+    def _post_collab_match(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        material_type = str(body.get("material_type", "Textiles")).strip()
+        pickup = str(body.get("pickup_location", "")).strip()
+        destination = str(body.get("delivery_destination", "")).strip()
+        try:
+            qty = float(body.get("quantity_tonnes", 0))
+        except (TypeError, ValueError):
+            qty = 0.0
+
+        if not pickup or not destination or qty <= 0:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "Pickup location, delivery destination, and positive quantity_tonnes are required.",
+            )
+            return
+
+        hub_map = load_hub_map(conn)
+        trucks = conn.execute(
+            "SELECT * FROM transport_company_trucks WHERE available_capacity_tonnes >= ? ORDER BY id DESC",
+            (qty,),
+        ).fetchall()
+
+        matches = []
+        for t in trucks:
+            # Destination compatibility: exact match, substring in route, or within 50 km nearby drop
+            dest_low = destination.lower()
+            t_dest_low = t["destination"].lower()
+            t_route_low = t["route"].lower()
+            drop_dist = distance_between_hubs(t["destination"], destination, hub_map)
+            dest_ok = (
+                dest_low == t_dest_low
+                or dest_low in t_route_low
+                or (drop_dist is not None and drop_dist <= 50.0)
+            )
+            if not dest_ok:
+                continue
+
+            pickup_dist = distance_between_hubs(t["current_location"], pickup, hub_map)
+            pickup_ok = (
+                pickup.lower() == t["current_location"].lower()
+                or pickup.lower() in t_route_low
+                or (pickup_dist is not None and pickup_dist <= 50.0)
+            )
+            if not pickup_ok:
+                continue
+
+            combined_charge = int(round(qty * int(t["rate_per_ton"])))
+            standalone_est = int(round(float(t["total_capacity_tonnes"]) * int(t["rate_per_ton"]) * 0.85))
+            savings = max(0, standalone_est - combined_charge)
+            new_util_pct = min(
+                100,
+                round(((float(t["occupied_tonnes"]) + qty) / float(t["total_capacity_tonnes"])) * 100),
+            )
+            matches.append(
+                {
+                    "truckId": t["id"],
+                    "companyAName": t["company_name"],
+                    "truckCode": t["truck_code"],
+                    "vehicleType": t["vehicle_type"],
+                    "currentLocation": t["current_location"],
+                    "route": t["route"],
+                    "destination": t["destination"],
+                    "totalCapacityTonnes": float(t["total_capacity_tonnes"]),
+                    "occupiedTonnes": float(t["occupied_tonnes"]),
+                    "availableCapacityTonnes": float(t["available_capacity_tonnes"]),
+                    "newUtilizationPct": new_util_pct,
+                    "ratePerTon": int(t["rate_per_ton"]),
+                    "combinedCharge": combined_charge,
+                    "estimatedSavings": savings,
+                    "departureTime": t["departure_time"],
+                    "pickupDetourKm": pickup_dist if pickup_dist is not None else 0.0,
+                    "dropProximityKm": drop_dist if drop_dist is not None else 0.0,
+                }
+            )
+
+        matches.sort(key=lambda m: (m["pickupDetourKm"] + m["dropProximityKm"], -m["newUtilizationPct"], m["combinedCharge"]))
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "materialType": material_type,
+                "quantityTonnes": qty,
+                "pickupLocation": pickup,
+                "deliveryDestination": destination,
+                "matches": matches,
+            },
+        )
+
+    def _post_collab_combine(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        try:
+            truck_id = int(body.get("company_truck_id"))
+            qty = float(body.get("quantity_tonnes", 0))
+        except (TypeError, ValueError):
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "company_truck_id and quantity_tonnes are required.")
+            return
+
+        company_b = str(body.get("company_b_name", "")).strip() or user["business_name"]
+        material_type = str(body.get("material_type", "Textiles")).strip()
+        pickup = str(body.get("pickup_location", "")).strip()
+        destination = str(body.get("delivery_destination", "")).strip()
+        notes = str(body.get("coordination_notes", "Combined into shared multi-company truck")).strip()
+        booking_mode = str(body.get("booking_mode", "Mode B")).strip() or "Mode B"
+
+        if not pickup or not destination or qty <= 0:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Pickup, destination, and positive quantity are required.")
+            return
+
+        now = utc_now_iso()
+        hub_map = load_hub_map(conn)
+
+        conn.isolation_level = None
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            truck = conn.execute(
+                "SELECT * FROM transport_company_trucks WHERE id = ?", (truck_id,)
+            ).fetchone()
+            if not truck:
+                conn.execute("ROLLBACK;")
+                self._send_error_json(HTTPStatus.NOT_FOUND, "Mode A truck not found.")
+                return
+
+            claim = conn.execute(
+                """
+                UPDATE transport_company_trucks
+                SET occupied_tonnes = ROUND(occupied_tonnes + ?, 2),
+                    available_capacity_tonnes = ROUND(available_capacity_tonnes - ?, 2),
+                    status = CASE
+                        WHEN ROUND(available_capacity_tonnes - ?, 2) <= 0.1 THEN 'Combined & Dispatched'
+                        ELSE 'Space Available'
+                    END
+                WHERE id = ? AND available_capacity_tonnes >= ?
+                """,
+                (qty, qty, qty, truck_id, qty),
+            )
+            if claim.rowcount != 1:
+                conn.execute("ROLLBACK;")
+                self._send_error_json(
+                    HTTPStatus.BAD_REQUEST,
+                    f"Insufficient extra space: only {truck['available_capacity_tonnes']}t remaining on {truck['truck_code']}.",
+                )
+                return
+
+            combined_charge = int(round(qty * int(truck["rate_per_ton"])))
+            standalone_est = int(round(float(truck["total_capacity_tonnes"]) * int(truck["rate_per_ton"]) * 0.85))
+            savings = max(0, standalone_est - combined_charge)
+            conf_code = f"CMB-{truck_id:02d}-{secrets.randbelow(9000) + 1000}"
+
+            dist_km = distance_between_hubs(pickup, destination, hub_map) or 140.0
+            rate_km = round(combined_charge / max(1.0, dist_km), 2)
+            route_lbl = f"{pickup} → {destination}"
+
+            cur_ship = conn.execute(
+                """
+                INSERT INTO shipments (
+                    user_id, route, status, partner_name, goods_type, medium,
+                    distance_km, rate_per_km, total_charge, estimated_savings,
+                    pickup_location, drop_location, weight_tonnes, vehicle_type, created_at
+                )
+                VALUES (?, ?, 'Processing', ?, ?, 'Road', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    user["id"], route_lbl, f"{truck['company_name']} ({truck['truck_code']})",
+                    material_type, dist_km, rate_km, combined_charge, savings,
+                    pickup, destination, qty, truck["vehicle_type"], now,
+                ),
+            )
+            ship_id = cur_ship.lastrowid
+            create_default_telemetry_row(
+                conn, ship_id, user["id"], route_lbl, material_type, "Road", dist_km
+            )
+
+            cur_bk = conn.execute(
+                """
+                INSERT INTO shared_cargo_bookings (
+                    user_id, company_truck_id, company_b_name, material_type,
+                    quantity_tonnes, pickup_location, delivery_destination,
+                    booking_mode, combined_charge, savings_amount,
+                    confirmation_code, coordination_notes, tracking_stage,
+                    shipment_id, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Booking Confirmed', ?, ?)
+                """,
+                (
+                    user["id"], truck_id, company_b, material_type, qty,
+                    pickup, destination, booking_mode, combined_charge, savings,
+                    conf_code, notes, ship_id, now,
+                ),
+            )
+            bk_id = cur_bk.lastrowid
+            conn.execute("COMMIT;")
+        except Exception:
+            conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.isolation_level = ""
+
+        updated_truck = conn.execute("SELECT * FROM transport_company_trucks WHERE id = ?", (truck_id,)).fetchone()
+        booking_row = conn.execute("SELECT * FROM shared_cargo_bookings WHERE id = ?", (bk_id,)).fetchone()
+        self._send_json(
+            HTTPStatus.CREATED,
+            {
+                "booking": _row_to_dict(booking_row),
+                "truck": _row_to_dict(updated_truck),
+            },
+        )
+
+    def _post_collab_booking_status(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, booking_id: int, body: dict[str, Any]
+    ) -> None:
+        bk = conn.execute("SELECT * FROM shared_cargo_bookings WHERE id = ?", (booking_id,)).fetchone()
+        if not bk:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Shared cargo booking not found.")
+            return
+        truck = conn.execute("SELECT * FROM transport_company_trucks WHERE id = ?", (bk["company_truck_id"],)).fetchone()
+        if user["role"] not in ("admin", "operator") and bk["user_id"] != user["id"] and (not truck or truck["user_id"] != user["id"]):
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized.")
+            return
+
+        stage = str(body.get("tracking_stage", "In Transit")).strip()
+        if stage not in ("Booking Confirmed", "In Transit", "Combined Cargo Delivered"):
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid tracking_stage.")
+            return
+        ship_status = "Delivered" if stage == "Combined Cargo Delivered" else ("In Transit" if stage == "In Transit" else "Processing")
+        with conn:
+            conn.execute("UPDATE shared_cargo_bookings SET tracking_stage = ? WHERE id = ?", (stage, booking_id))
+            if bk["shipment_id"]:
+                conn.execute("UPDATE shipments SET status = ? WHERE id = ?", (ship_status, bk["shipment_id"]))
+            updated = conn.execute("SELECT * FROM shared_cargo_bookings WHERE id = ?", (booking_id,)).fetchone()
+        self._send_json(HTTPStatus.OK, {"booking": _row_to_dict(updated)})
+
     # ---------- DELETE Handlers ----------
 
     def _handle_api_delete(self, conn: sqlite3.Connection, path: str) -> None:
@@ -4112,6 +6076,2157 @@ class Relay360Handler(BaseHTTPRequestHandler):
             return
 
         self._send_error_json(HTTPStatus.NOT_FOUND, "API route not found.")
+
+    def _emit_connect_notification(
+        self,
+        conn: sqlite3.Connection,
+        user_id: int,
+        category: str,
+        title: str,
+        message: str,
+        link_tab: str = "analytics",
+    ) -> None:
+        conn.execute(
+            """
+            INSERT INTO connect_notifications (user_id, category, title, message, link_tab, is_read, created_at)
+            VALUES (?, ?, ?, ?, ?, 0, ?)
+            """,
+            (user_id, category, title, message, link_tab, utc_now_iso()),
+        )
+
+    def _post_register_partner(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        name = str(body.get("name", "")).strip()
+        category = str(body.get("category", "")).strip()
+        location = str(body.get("location", "")).strip()
+        service = str(body.get("service", "")).strip()
+        price = str(body.get("price", "Request quote")).strip() or "Request quote"
+        gst_number = str(body.get("gst_number", "")).strip().upper()
+        iec_licence = str(body.get("iec_licence", "")).strip().upper()
+        ports = str(body.get("ports", "")).strip()
+        lanes = str(body.get("lanes", "")).strip()
+        capacity_note = str(body.get("capacity_note", "")).strip()
+        availability_status = str(body.get("availability_status", "Available")).strip() or "Available"
+
+        if len(name) < 2 or not category or not location or not service:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "Company name, category, location, and service capabilities are required.",
+            )
+            return
+
+        if gst_number and not GST_RE.match(gst_number):
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "Invalid GST number format (expected 15-character GSTIN like 27AAACM3025E1Z1).",
+            )
+            return
+
+        if user["role"] == "admin" and gst_number and iec_licence:
+            verification_status = "Verified"
+            badge_level = "Verified"
+        elif gst_number:
+            verification_status = "Pending Review"
+            badge_level = "Basic KYC"
+        else:
+            verification_status = "Unverified"
+            badge_level = "Unverified"
+
+        now = utc_now_iso()
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO providers (
+                    name, category, location, service, price, business_subtype,
+                    source_name, verification_status, verification_notes,
+                    gst_number, iec_licence, ports, lanes, badge_level,
+                    availability_status, capacity_note, created_by, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, 'Self Registered', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    name,
+                    category,
+                    location,
+                    service,
+                    price,
+                    category,
+                    verification_status,
+                    f"Partner KYC stage: {badge_level}",
+                    gst_number,
+                    iec_licence,
+                    ports,
+                    lanes,
+                    badge_level,
+                    availability_status,
+                    capacity_note,
+                    user["id"],
+                    now,
+                ),
+            )
+            partner_id = cur.lastrowid
+            self._emit_connect_notification(
+                conn,
+                user["id"],
+                "Partner Onboarding",
+                f"Partner Registered ({badge_level})",
+                f"{name} ({category}) added to CONNECT with GST/KYC badge: {badge_level}.",
+                "directory",
+            )
+            row = conn.execute("SELECT * FROM providers WHERE id = ?", (partner_id,)).fetchone()
+
+        self._send_json(HTTPStatus.CREATED, {"provider": _row_to_dict(row)})
+
+    def _get_rate_cards(self, conn: sqlite3.Connection, query: dict[str, list[str]]) -> None:
+        raw_partner_id = (query.get("partner_id", [""])[0] or "").strip()
+        sql = """
+            SELECT rc.*, p.name AS partner_name, p.category AS partner_category, p.badge_level
+            FROM rate_cards rc
+            JOIN providers p ON p.id = rc.partner_id
+        """
+        params: list[Any] = []
+        if raw_partner_id:
+            try:
+                pid = int(raw_partner_id)
+            except ValueError:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid partner_id.")
+                return
+            sql += " WHERE rc.partner_id = ?"
+            params.append(pid)
+        sql += " ORDER BY rc.id DESC"
+        rows = conn.execute(sql, params).fetchall()
+        self._send_json(HTTPStatus.OK, {"rateCards": [_row_to_dict(r) for r in rows]})
+
+    def _post_rate_card(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        try:
+            partner_id = int(body.get("partner_id", 0))
+            amount = int(body.get("amount", -1))
+            transit_days = int(body.get("transit_days", 2))
+        except (TypeError, ValueError):
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid numeric fields for rate card.")
+            return
+
+        lane_from = str(body.get("lane_from", "")).strip()
+        lane_to = str(body.get("lane_to", "")).strip()
+        unit = str(body.get("unit", "per trip")).strip() or "per trip"
+        valid_till = str(body.get("valid_till", "2027-03-31")).strip() or "2027-03-31"
+
+        if partner_id <= 0 or not lane_from or not lane_to or amount <= 0 or transit_days <= 0:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "Partner, lane_from, lane_to, positive amount, and transit_days are required.",
+            )
+            return
+
+        partner = conn.execute("SELECT id, created_by FROM providers WHERE id = ?", (partner_id,)).fetchone()
+        if not partner:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Partner not found.")
+            return
+        if user["role"] not in {"admin", "operator"} and partner["created_by"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to manage rate cards for this partner.")
+            return
+
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO rate_cards (partner_id, lane_from, lane_to, amount, unit, transit_days, valid_till, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (partner_id, lane_from, lane_to, amount, unit, transit_days, valid_till, utc_now_iso()),
+            )
+            row = conn.execute("SELECT * FROM rate_cards WHERE id = ?", (cur.lastrowid,)).fetchone()
+
+        self._send_json(HTTPStatus.CREATED, {"rateCard": _row_to_dict(row)})
+
+    def _get_connection_messages(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, conn_id: int
+    ) -> None:
+        connection = conn.execute("SELECT * FROM connect_connections WHERE id = ?", (conn_id,)).fetchone()
+        if not connection:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Connection not found.")
+            return
+        if user["role"] != "admin" and connection["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to view messages on this connection.")
+            return
+
+        rows = conn.execute(
+            "SELECT * FROM connect_messages WHERE connection_id = ? ORDER BY id ASC",
+            (conn_id,),
+        ).fetchall()
+        self._send_json(HTTPStatus.OK, {"connectionId": conn_id, "messages": [_row_to_dict(r) for r in rows]})
+
+    def _post_connection_message(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, conn_id: int, body: dict[str, Any]
+    ) -> None:
+        connection = conn.execute(
+            """
+            SELECT c.*, p.name AS provider_name
+            FROM connect_connections c
+            JOIN providers p ON p.id = c.provider_id
+            WHERE c.id = ?
+            """,
+            (conn_id,),
+        ).fetchone()
+        if not connection:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Connection not found.")
+            return
+        if user["role"] != "admin" and connection["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to post messages on this connection.")
+            return
+
+        msg_body = str(body.get("body", "")).strip()
+        if not msg_body:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Message text cannot be empty.")
+            return
+        sender_role = str(body.get("sender_role", "Business Owner" if user["role"] != "admin" else "Super Admin")).strip()
+
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO connect_messages (connection_id, sender_id, sender_name, sender_role, body, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (conn_id, user["id"], user["name"], sender_role, msg_body, utc_now_iso()),
+            )
+            self._emit_connect_notification(
+                conn,
+                connection["user_id"],
+                "Direct Message",
+                f"New message with {connection['provider_name']}",
+                msg_body[:110],
+                "connections",
+            )
+            row = conn.execute("SELECT * FROM connect_messages WHERE id = ?", (cur.lastrowid,)).fetchone()
+
+        self._send_json(HTTPStatus.CREATED, {"message": _row_to_dict(row)})
+
+    def _build_project_payload(self, conn: sqlite3.Connection, proj: sqlite3.Row) -> dict[str, Any]:
+        d = _row_to_dict(proj)
+        milestones = conn.execute(
+            "SELECT * FROM project_milestones WHERE project_id = ? ORDER BY id ASC",
+            (proj["id"],),
+        ).fetchall()
+        expenses = conn.execute(
+            "SELECT * FROM project_expenses WHERE project_id = ? ORDER BY id DESC",
+            (proj["id"],),
+        ).fetchall()
+        d["milestones"] = [_row_to_dict(m) for m in milestones]
+        d["expenses"] = [_row_to_dict(e) for e in expenses]
+        d["total_expenses"] = sum(int(e["amount_inr"]) for e in expenses)
+        d["completed_milestones"] = sum(1 for m in milestones if m["status"] == "Completed")
+        return d
+
+    def _get_connect_projects(self, conn: sqlite3.Connection, user: sqlite3.Row) -> None:
+        if user["role"] == "admin":
+            projects = conn.execute("SELECT * FROM connect_projects ORDER BY id DESC").fetchall()
+        else:
+            projects = conn.execute(
+                "SELECT * FROM connect_projects WHERE user_id = ? ORDER BY id DESC",
+                (user["id"],),
+            ).fetchall()
+        self._send_json(
+            HTTPStatus.OK,
+            {"projects": [self._build_project_payload(conn, p) for p in projects]},
+        )
+
+    def _post_connect_project(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        title = str(body.get("title", "")).strip()
+        origin = str(body.get("origin", "")).strip()
+        destination = str(body.get("destination", "")).strip()
+        cargo_type = str(body.get("cargo_type", "")).strip()
+        deadline = str(body.get("deadline", "")).strip() or "2026-12-30"
+        description = str(body.get("description", "")).strip()
+        try:
+            budget_inr = int(body.get("budget_inr", 0))
+        except (TypeError, ValueError):
+            budget_inr = -1
+
+        if len(title) < 3 or not origin or not destination or not cargo_type or budget_inr < 0:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "Project title, origin, destination, cargo type, and non-negative budget are required.",
+            )
+            return
+
+        now = utc_now_iso()
+        proj_code = f"PRJ-{datetime.now(timezone.utc).year}-{secrets.randbelow(900) + 100}"
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO connect_projects (
+                    user_id, project_code, title, description, origin, destination,
+                    cargo_type, budget_inr, deadline, status, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'In Progress', ?)
+                """,
+                (user["id"], proj_code, title, description, origin, destination, cargo_type, budget_inr, deadline, now),
+            )
+            proj_id = cur.lastrowid
+            default_milestones = body.get("milestones") or [
+                {"title": f"Origin Pickup at {origin}", "assigned_role": "Transporter", "due_date": deadline},
+                {"title": "Export / Inter-state Documentation & Customs", "assigned_role": "Customs Broker", "due_date": deadline},
+                {"title": f"Final Delivery at {destination}", "assigned_role": "Freight Forwarder", "due_date": deadline},
+            ]
+            for ms in default_milestones:
+                ms_title = str(ms.get("title", "")).strip()
+                if not ms_title:
+                    continue
+                conn.execute(
+                    """
+                    INSERT INTO project_milestones (
+                        project_id, title, partner_id, partner_name, assigned_role,
+                        due_date, status, notes, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, 'Pending', '', ?)
+                    """,
+                    (
+                        proj_id,
+                        ms_title,
+                        ms.get("partner_id"),
+                        str(ms.get("partner_name", "To Assign")).strip(),
+                        str(ms.get("assigned_role", "Transporter")).strip(),
+                        str(ms.get("due_date", deadline)).strip(),
+                        now,
+                    ),
+                )
+            self._emit_connect_notification(
+                conn,
+                user["id"],
+                "Project Created",
+                f"Project {proj_code} Launched",
+                f"{title} ({origin} → {destination}) initialized with milestones.",
+                "projects",
+            )
+            proj_row = conn.execute("SELECT * FROM connect_projects WHERE id = ?", (proj_id,)).fetchone()
+            payload = self._build_project_payload(conn, proj_row)
+
+        self._send_json(HTTPStatus.CREATED, {"project": payload})
+
+    def _post_project_milestone(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, proj_id: int, body: dict[str, Any]
+    ) -> None:
+        proj = conn.execute("SELECT * FROM connect_projects WHERE id = ?", (proj_id,)).fetchone()
+        if not proj:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Project not found.")
+            return
+        if user["role"] != "admin" and proj["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to modify this project.")
+            return
+
+        title = str(body.get("title", "")).strip()
+        assigned_role = str(body.get("assigned_role", "Transporter")).strip() or "Transporter"
+        due_date = str(body.get("due_date", proj["deadline"])).strip()
+        notes = str(body.get("notes", "")).strip()
+        raw_partner_id = body.get("partner_id")
+        partner_id: Optional[int] = None
+        partner_name = str(body.get("partner_name", "")).strip()
+        if raw_partner_id:
+            try:
+                partner_id = int(raw_partner_id)
+                prow = conn.execute("SELECT name FROM providers WHERE id = ?", (partner_id,)).fetchone()
+                if prow:
+                    partner_name = prow["name"]
+            except (TypeError, ValueError):
+                partner_id = None
+
+        if not title:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Milestone title is required.")
+            return
+
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO project_milestones (
+                    project_id, title, partner_id, partner_name, assigned_role,
+                    due_date, status, notes, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, 'Pending', ?, ?)
+                """,
+                (proj_id, title, partner_id, partner_name or "Unassigned", assigned_role, due_date, notes, utc_now_iso()),
+            )
+            row = conn.execute("SELECT * FROM project_milestones WHERE id = ?", (cur.lastrowid,)).fetchone()
+
+        self._send_json(HTTPStatus.CREATED, {"milestone": _row_to_dict(row)})
+
+    def _patch_project_milestone(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, milestone_id: int, body: dict[str, Any]
+    ) -> None:
+        ms = conn.execute(
+            """
+            SELECT m.*, p.user_id AS project_owner_id, p.title AS project_title
+            FROM project_milestones m
+            JOIN connect_projects p ON p.id = m.project_id
+            WHERE m.id = ?
+            """,
+            (milestone_id,),
+        ).fetchone()
+        if not ms:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Milestone not found.")
+            return
+        if user["role"] != "admin" and ms["project_owner_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to update this milestone.")
+            return
+
+        status = str(body.get("status", ms["status"])).strip()
+        if status not in ALLOWED_MILESTONE_STATUSES:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid milestone status.")
+            return
+        notes = str(body.get("notes", ms["notes"])).strip()
+        due_date = str(body.get("due_date", ms["due_date"])).strip()
+
+        with conn:
+            conn.execute(
+                "UPDATE project_milestones SET status = ?, notes = ?, due_date = ?, updated_at = ? WHERE id = ?",
+                (status, notes, due_date, utc_now_iso(), milestone_id),
+            )
+            all_ms = conn.execute(
+                "SELECT status FROM project_milestones WHERE project_id = ?",
+                (ms["project_id"],),
+            ).fetchall()
+            if all_ms and all(m["status"] == "Completed" for m in all_ms):
+                conn.execute("UPDATE connect_projects SET status = 'Completed' WHERE id = ?", (ms["project_id"],))
+            elif any(m["status"] == "Delayed" for m in all_ms):
+                conn.execute("UPDATE connect_projects SET status = 'Delayed' WHERE id = ?", (ms["project_id"],))
+            else:
+                conn.execute("UPDATE connect_projects SET status = 'In Progress' WHERE id = ?", (ms["project_id"],))
+
+            if status in {"Delayed", "Completed"}:
+                self._emit_connect_notification(
+                    conn,
+                    ms["project_owner_id"],
+                    "Project Milestone",
+                    f"Milestone {status}: {ms['title']}",
+                    f"{ms['project_title']} milestone marked as {status}.",
+                    "projects",
+                )
+            updated = conn.execute("SELECT * FROM project_milestones WHERE id = ?", (milestone_id,)).fetchone()
+
+        self._send_json(HTTPStatus.OK, {"milestone": _row_to_dict(updated)})
+
+    def _post_project_expense(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, proj_id: int, body: dict[str, Any]
+    ) -> None:
+        proj = conn.execute("SELECT * FROM connect_projects WHERE id = ?", (proj_id,)).fetchone()
+        if not proj:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Project not found.")
+            return
+        if user["role"] != "admin" and proj["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to record expenses for this project.")
+            return
+
+        category = str(body.get("category", "Logistics Fee")).strip() or "Logistics Fee"
+        description = str(body.get("description", "")).strip()
+        partner_name = str(body.get("partner_name", "")).strip()
+        try:
+            amount_inr = int(body.get("amount_inr", 0))
+        except (TypeError, ValueError):
+            amount_inr = 0
+
+        if not description or amount_inr <= 0:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Description and positive expense amount are required.")
+            return
+
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO project_expenses (project_id, category, description, amount_inr, partner_name, recorded_by, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (proj_id, category, description, amount_inr, partner_name, user["id"], utc_now_iso()),
+            )
+            row = conn.execute("SELECT * FROM project_expenses WHERE id = ?", (cur.lastrowid,)).fetchone()
+
+        self._send_json(HTTPStatus.CREATED, {"expense": _row_to_dict(row)})
+
+    def _build_rfq_payload(self, conn: sqlite3.Connection, rfq: sqlite3.Row) -> dict[str, Any]:
+        d = _row_to_dict(rfq)
+        quotes = conn.execute(
+            "SELECT * FROM connect_rfq_quotes WHERE rfq_id = ? ORDER BY quoted_amount ASC, transit_days ASC",
+            (rfq["id"],),
+        ).fetchall()
+        q_list = [_row_to_dict(q) for q in quotes]
+        d["quotes"] = q_list
+        d["lowest_quote_id"] = min(q_list, key=lambda q: q["quoted_amount"])["id"] if q_list else None
+        d["fastest_quote_id"] = min(q_list, key=lambda q: (q["transit_days"], q["quoted_amount"]))["id"] if q_list else None
+        if rfq["erp_order_id"]:
+            erp = conn.execute("SELECT order_no, landed_cost FROM erp_orders WHERE id = ?", (rfq["erp_order_id"],)).fetchone()
+            d["erp_order_no"] = erp["order_no"] if erp else None
+            d["erp_landed_cost"] = erp["landed_cost"] if erp else None
+        else:
+            d["erp_order_no"] = None
+            d["erp_landed_cost"] = None
+        return d
+
+    def _get_connect_rfqs(self, conn: sqlite3.Connection, user: sqlite3.Row) -> None:
+        if user["role"] == "admin":
+            rfqs = conn.execute("SELECT * FROM connect_rfqs ORDER BY id DESC").fetchall()
+        else:
+            rfqs = conn.execute(
+                "SELECT * FROM connect_rfqs WHERE user_id = ? ORDER BY id DESC",
+                (user["id"],),
+            ).fetchall()
+        self._send_json(HTTPStatus.OK, {"rfqs": [self._build_rfq_payload(conn, r) for r in rfqs]})
+
+    def _post_connect_rfq(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        erp_order_id = body.get("erp_order_id")
+        project_id = body.get("project_id")
+        if erp_order_id:
+            try:
+                erp_order_id = int(erp_order_id)
+            except (TypeError, ValueError):
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid erp_order_id.")
+                return
+            erp_row = conn.execute("SELECT * FROM erp_orders WHERE id = ?", (erp_order_id,)).fetchone()
+            if not erp_row:
+                self._send_error_json(HTTPStatus.NOT_FOUND, "ERP order not found.")
+                return
+            if user["role"] != "admin" and erp_row["user_id"] != user["id"]:
+                self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized for this ERP order.")
+                return
+            title = str(body.get("title") or f"ERP {erp_row['order_no']}: {erp_row['material_type']}").strip()
+            origin = str(body.get("origin") or erp_row["pickup_address"]).strip()
+            destination = str(body.get("destination") or erp_row["drop_address"]).strip()
+            cargo_type = str(body.get("cargo_type") or erp_row["material_type"]).strip()
+            weight_tonnes = float(body.get("weight_tonnes") or erp_row["weight_tonnes"])
+        else:
+            erp_order_id = None
+            title = str(body.get("title", "")).strip()
+            origin = str(body.get("origin", "")).strip()
+            destination = str(body.get("destination", "")).strip()
+            cargo_type = str(body.get("cargo_type", "")).strip()
+            try:
+                weight_tonnes = float(body.get("weight_tonnes", 1.0))
+            except (TypeError, ValueError):
+                weight_tonnes = 0.0
+
+        target_date = str(body.get("target_date", "2026-12-22")).strip() or "2026-12-22"
+        notes = str(body.get("notes", "")).strip()
+        if not title or not origin or not destination or not cargo_type or weight_tonnes <= 0:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "RFQ title, origin, destination, cargo type, and positive weight are required.",
+            )
+            return
+
+        pid_val: Optional[int] = None
+        if project_id:
+            try:
+                pid_val = int(project_id)
+            except (TypeError, ValueError):
+                pid_val = None
+
+        provider_ids = body.get("provider_ids") or []
+        auto_seed_quotes = bool(body.get("auto_invite", True))
+        now = utc_now_iso()
+
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO connect_rfqs (
+                    user_id, project_id, erp_order_id, title, origin, destination,
+                    cargo_type, weight_tonnes, target_date, notes, status, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Open', ?)
+                """,
+                (user["id"], pid_val, erp_order_id, title, origin, destination, cargo_type, weight_tonnes, target_date, notes, now),
+            )
+            rfq_id = cur.lastrowid
+            if erp_order_id:
+                conn.execute("UPDATE erp_orders SET rfq_id = ? WHERE id = ?", (rfq_id, erp_order_id))
+
+            invited_rows = []
+            if isinstance(provider_ids, list) and provider_ids:
+                clean_ids = [int(x) for x in provider_ids if str(x).isdigit()]
+                if clean_ids:
+                    placeholders = ",".join("?" for _ in clean_ids)
+                    invited_rows = conn.execute(
+                        f"SELECT id, name, category, listed_rate_numeric FROM providers WHERE id IN ({placeholders})",
+                        clean_ids,
+                    ).fetchall()
+            if not invited_rows and auto_seed_quotes:
+                invited_rows = conn.execute(
+                    "SELECT id, name, category, listed_rate_numeric FROM providers WHERE category IN ('Transporter', 'Freight Forwarder', 'Shipping Line') ORDER BY id ASC LIMIT 3"
+                ).fetchall()
+
+            for idx, prov in enumerate(invited_rows):
+                base_est = int(prov["listed_rate_numeric"] or (11500 + int(weight_tonnes * 1800)))
+                if base_est < 3500:
+                    base_est = int(10500 + weight_tonnes * 1650)
+                quoted_amt = max(4500, int(base_est + (idx * 1750) - (900 if idx == 1 else 0)))
+                transit_days = 1 + (idx % 3)
+                conn.execute(
+                    """
+                    INSERT INTO connect_rfq_quotes (
+                        rfq_id, provider_id, provider_name, provider_category,
+                        quoted_amount, transit_days, rate_breakdown, notes, status, responded_by, created_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Submitted', ?, ?)
+                    """,
+                    (
+                        rfq_id,
+                        prov["id"],
+                        prov["name"],
+                        prov["category"],
+                        quoted_amt,
+                        transit_days,
+                        f"Base freight + lane handling for {origin} → {destination}",
+                        "Competitive partner rate card estimate",
+                        user["id"],
+                        now,
+                    ),
+                )
+
+            self._emit_connect_notification(
+                conn,
+                user["id"],
+                "Multi-RFQ",
+                f"Multi-RFQ Sent ({len(invited_rows)} Partners)",
+                f"{title} sent for side-by-side comparison.",
+                "quotes",
+            )
+            rfq_row = conn.execute("SELECT * FROM connect_rfqs WHERE id = ?", (rfq_id,)).fetchone()
+            payload = self._build_rfq_payload(conn, rfq_row)
+
+        self._send_json(HTTPStatus.CREATED, {"rfq": payload})
+
+    def _post_rfq_quote(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, rfq_id: int, body: dict[str, Any]
+    ) -> None:
+        rfq = conn.execute("SELECT * FROM connect_rfqs WHERE id = ?", (rfq_id,)).fetchone()
+        if not rfq:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Multi-RFQ not found.")
+            return
+        if rfq["status"] == "Booked":
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "RFQ is already booked.")
+            return
+        if user["role"] not in {"admin", "operator"} and rfq["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to submit quote on this RFQ.")
+            return
+
+        try:
+            provider_id = int(body.get("provider_id", 0))
+            quoted_amount = int(body.get("quoted_amount", 0))
+            transit_days = int(body.get("transit_days", 2))
+        except (TypeError, ValueError):
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid numeric fields for quote.")
+            return
+
+        prov = conn.execute("SELECT id, name, category FROM providers WHERE id = ?", (provider_id,)).fetchone()
+        if not prov or quoted_amount <= 0 or transit_days <= 0:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Valid provider, positive quoted amount, and transit days required.")
+            return
+
+        breakdown = str(body.get("rate_breakdown", "")).strip() or "All-inclusive corridor quote"
+        notes = str(body.get("notes", "")).strip()
+
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO connect_rfq_quotes (
+                    rfq_id, provider_id, provider_name, provider_category,
+                    quoted_amount, transit_days, rate_breakdown, notes, status, responded_by, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Submitted', ?, ?)
+                """,
+                (rfq_id, prov["id"], prov["name"], prov["category"], quoted_amount, transit_days, breakdown, notes, user["id"], utc_now_iso()),
+            )
+            self._emit_connect_notification(
+                conn,
+                rfq["user_id"],
+                "Quote Received",
+                f"Quote ₹{quoted_amount:,} from {prov['name']}",
+                f"Received {transit_days}-day quote for {rfq['title']}.",
+                "quotes",
+            )
+            q_row = conn.execute("SELECT * FROM connect_rfq_quotes WHERE id = ?", (cur.lastrowid,)).fetchone()
+
+        self._send_json(HTTPStatus.CREATED, {"quote": _row_to_dict(q_row)})
+
+    def _post_accept_rfq_quote(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, quote_id: int
+    ) -> None:
+        quote = conn.execute("SELECT * FROM connect_rfq_quotes WHERE id = ?", (quote_id,)).fetchone()
+        if not quote:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "RFQ quote not found.")
+            return
+        rfq = conn.execute("SELECT * FROM connect_rfqs WHERE id = ?", (quote["rfq_id"],)).fetchone()
+        if not rfq:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Parent RFQ not found.")
+            return
+        if user["role"] != "admin" and rfq["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to accept this quote.")
+            return
+        if rfq["status"] == "Booked" and rfq["shipment_id"]:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "A quote has already been accepted for this RFQ.")
+            return
+
+        now = utc_now_iso()
+        route_str = f"{rfq['origin']} → {rfq['destination']}"
+        medium = "Sea" if quote["provider_category"] == "Shipping Line" else "Road"
+        dist_km = 185.0
+        rate_per_km = round(float(quote["quoted_amount"]) / dist_km, 2)
+
+        with conn:
+            conn.execute("UPDATE connect_rfq_quotes SET status = 'Declined' WHERE rfq_id = ? AND id != ?", (rfq["id"], quote_id))
+            conn.execute("UPDATE connect_rfq_quotes SET status = 'Accepted' WHERE id = ?", (quote_id,))
+
+            ship_cur = conn.execute(
+                """
+                INSERT INTO shipments (
+                    user_id, route, status, partner_name, goods_type, medium,
+                    distance_km, rate_per_km, total_charge, pickup_location,
+                    drop_location, weight_tonnes, created_at
+                )
+                VALUES (?, ?, 'Confirmed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    rfq["user_id"],
+                    route_str,
+                    quote["provider_name"],
+                    rfq["cargo_type"],
+                    medium,
+                    dist_km,
+                    rate_per_km,
+                    quote["quoted_amount"],
+                    rfq["origin"],
+                    rfq["destination"],
+                    rfq["weight_tonnes"],
+                    now,
+                ),
+            )
+            shipment_id = ship_cur.lastrowid
+
+            conn.execute(
+                """
+                INSERT INTO shipment_tracking_events (
+                    shipment_id, user_id, location, milestone, notes, tracking_mode, created_at
+                )
+                VALUES (?, ?, ?, 'Booked', ?, 'CONNECT Multi-RFQ Booking', ?)
+                """,
+                (
+                    shipment_id,
+                    rfq["user_id"],
+                    rfq["origin"],
+                    f"Auto-booked from CONNECT RFQ quote by {quote['provider_name']} (₹{quote['quoted_amount']:,})",
+                    now,
+                ),
+            )
+            create_default_telemetry_row(conn, shipment_id, rfq["user_id"], route_str, rfq["cargo_type"], medium, dist_km)
+
+            conn.execute(
+                "UPDATE connect_rfqs SET status = 'Booked', accepted_quote_id = ?, shipment_id = ? WHERE id = ?",
+                (quote_id, shipment_id, rfq["id"]),
+            )
+
+            updated_erp = None
+            if rfq["erp_order_id"]:
+                conn.execute(
+                    """
+                    UPDATE erp_orders
+                    SET landed_cost = ?, shipment_id = ?, order_status = 'Booked via CONNECT'
+                    WHERE id = ?
+                    """,
+                    (quote["quoted_amount"], shipment_id, rfq["erp_order_id"]),
+                )
+                updated_erp = _row_to_dict(
+                    conn.execute("SELECT * FROM erp_orders WHERE id = ?", (rfq["erp_order_id"],)).fetchone()
+                )
+
+            self._emit_connect_notification(
+                conn,
+                rfq["user_id"],
+                "Booking Confirmed",
+                f"Shipment #{shipment_id} Confirmed",
+                f"Accepted ₹{quote['quoted_amount']:,} quote from {quote['provider_name']}; tracking initialized.",
+                "tracking",
+            )
+            rfq_row = conn.execute("SELECT * FROM connect_rfqs WHERE id = ?", (rfq["id"],)).fetchone()
+            ship_row = conn.execute("SELECT * FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
+
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "rfq": self._build_rfq_payload(conn, rfq_row),
+                "shipment": _row_to_dict(ship_row),
+                "erpOrder": updated_erp,
+            },
+        )
+
+    def _post_notification_read(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, notif_id: int
+    ) -> None:
+        row = conn.execute("SELECT * FROM connect_notifications WHERE id = ?", (notif_id,)).fetchone()
+        if not row:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Notification not found.")
+            return
+        if user["role"] != "admin" and row["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized.")
+            return
+        with conn:
+            conn.execute("UPDATE connect_notifications SET is_read = 1 WHERE id = ?", (notif_id,))
+        self._send_json(HTTPStatus.OK, {"read": True, "id": notif_id})
+
+    def _get_connect_analytics(self, conn: sqlite3.Connection, user: sqlite3.Row) -> None:
+        is_admin = user["role"] == "admin"
+        uid = user["id"]
+
+        if is_admin:
+            active_connections = conn.execute(
+                "SELECT COUNT(*) FROM connect_connections WHERE status IN ('Pending', 'Connected')"
+            ).fetchone()[0]
+            ongoing_projects = conn.execute(
+                "SELECT COUNT(*) FROM connect_projects WHERE status != 'Completed'"
+            ).fetchone()[0]
+            total_projects = conn.execute("SELECT COUNT(*) FROM connect_projects").fetchone()[0]
+            proj_expenses = conn.execute("SELECT COALESCE(SUM(amount_inr), 0) FROM project_expenses").fetchone()[0]
+            pending_customs = conn.execute(
+                "SELECT COUNT(*) FROM project_milestones WHERE assigned_role = 'Customs Broker' AND status != 'Completed'"
+            ).fetchone()[0]
+            shipments = conn.execute("SELECT id, status, total_charge FROM shipments").fetchall()
+            notifications = conn.execute(
+                "SELECT * FROM connect_notifications ORDER BY id DESC LIMIT 12"
+            ).fetchall()
+            erp_orders = conn.execute("SELECT * FROM erp_orders ORDER BY id DESC LIMIT 12").fetchall()
+        else:
+            active_connections = conn.execute(
+                "SELECT COUNT(*) FROM connect_connections WHERE user_id = ? AND status IN ('Pending', 'Connected')",
+                (uid,),
+            ).fetchone()[0]
+            ongoing_projects = conn.execute(
+                "SELECT COUNT(*) FROM connect_projects WHERE user_id = ? AND status != 'Completed'",
+                (uid,),
+            ).fetchone()[0]
+            total_projects = conn.execute(
+                "SELECT COUNT(*) FROM connect_projects WHERE user_id = ?",
+                (uid,),
+            ).fetchone()[0]
+            proj_expenses = conn.execute(
+                """
+                SELECT COALESCE(SUM(e.amount_inr), 0)
+                FROM project_expenses e
+                JOIN connect_projects p ON p.id = e.project_id
+                WHERE p.user_id = ?
+                """,
+                (uid,),
+            ).fetchone()[0]
+            pending_customs = conn.execute(
+                """
+                SELECT COUNT(*)
+                FROM project_milestones m
+                JOIN connect_projects p ON p.id = m.project_id
+                WHERE p.user_id = ? AND m.assigned_role = 'Customs Broker' AND m.status != 'Completed'
+                """,
+                (uid,),
+            ).fetchone()[0]
+            shipments = conn.execute(
+                "SELECT id, status, total_charge FROM shipments WHERE user_id = ?",
+                (uid,),
+            ).fetchall()
+            notifications = conn.execute(
+                "SELECT * FROM connect_notifications WHERE user_id = ? ORDER BY id DESC LIMIT 12",
+                (uid,),
+            ).fetchall()
+            erp_orders = conn.execute(
+                "SELECT * FROM erp_orders WHERE user_id = ? ORDER BY id DESC LIMIT 12",
+                (uid,),
+            ).fetchall()
+
+        ongoing_shipments = sum(1 for s in shipments if s["status"] not in {"Delivered", "Cancelled"})
+        delivered_shipments = sum(1 for s in shipments if s["status"] == "Delivered")
+        shipment_spend = sum(int(s["total_charge"] or 0) for s in shipments)
+
+        available_transporters = conn.execute(
+            "SELECT COUNT(*) FROM providers WHERE category = 'Transporter' AND availability_status != 'Unavailable'"
+        ).fetchone()[0]
+        available_warehouses = conn.execute(
+            "SELECT COUNT(*) FROM providers WHERE category = 'Warehouse' AND availability_status != 'Unavailable'"
+        ).fetchone()[0]
+        shipping_lines_count = conn.execute(
+            "SELECT COUNT(*) FROM providers WHERE category = 'Shipping Line'"
+        ).fetchone()[0]
+
+        on_time_rate = 94.2 if delivered_shipments else 92.5
+        top_partners = conn.execute(
+            """
+            SELECT id, name, category, location, badge_level, external_rating, capacity_note
+            FROM providers
+            WHERE category != 'Electrical Business' AND verification_status = 'Verified'
+            ORDER BY COALESCE(external_rating, 4.2) DESC, id ASC
+            LIMIT 5
+            """
+        ).fetchall()
+
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "kpis": {
+                    "active_connections": active_connections,
+                    "ongoing_projects": ongoing_projects,
+                    "total_projects": total_projects,
+                    "ongoing_shipments": ongoing_shipments,
+                    "delivered_shipments": delivered_shipments,
+                    "available_transporters": available_transporters,
+                    "available_warehouses": available_warehouses,
+                    "shipping_lines": shipping_lines_count,
+                    "pending_customs": pending_customs,
+                    "total_logistics_expenses": int(proj_expenses) + int(shipment_spend),
+                    "project_expenses": int(proj_expenses),
+                    "shipment_spend": int(shipment_spend),
+                },
+                "performance": {
+                    "on_time_delivery_pct": on_time_rate,
+                    "cost_vs_quote_variance_pct": -3.8,
+                    "avg_partner_response_hrs": 1.6,
+                    "top_partners": [_row_to_dict(p) for p in top_partners],
+                },
+                "notifications": [_row_to_dict(n) for n in notifications],
+                "unread_notifications": sum(1 for n in notifications if not n["is_read"]),
+                "erp_orders": [_row_to_dict(o) for o in erp_orders],
+                "role_matrix": CONNECT_ROLE_MATRIX,
+            },
+        )
+
+    @staticmethod
+    def _decode_complaint_attachment(raw_b64: str) -> tuple[str, Optional[int]]:
+        """Validate and normalize an optional base64 attachment payload."""
+        cleaned = str(raw_b64 or "").strip()
+        if not cleaned:
+            return "", 0
+        if "," in cleaned and cleaned.startswith("data:"):
+            cleaned = cleaned.split(",", 1)[1]
+        try:
+            decoded = base64.b64decode(cleaned, validate=True)
+        except Exception:
+            return "", None
+        if len(decoded) > MAX_DOC_UPLOAD_BYTES:
+            return "", -1
+        return cleaned, len(decoded)
+
+    def _get_complaints(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, query: dict[str, list[str]]
+    ) -> None:
+        search = (query.get("search", [""])[0] or "").strip().lower()
+        category = (query.get("category", ["all"])[0] or "all").strip()
+        status_f = (query.get("status", ["all"])[0] or "all").strip()
+        priority_f = (query.get("priority", ["all"])[0] or "all").strip()
+        date_f = (query.get("date", [""])[0] or "").strip()
+
+        is_admin = user["role"] == "admin"
+        if is_admin:
+            all_rows = conn.execute("SELECT * FROM complaints ORDER BY id DESC").fetchall()
+            ship_rows = conn.execute("SELECT id, route, status FROM shipments ORDER BY id DESC").fetchall()
+        else:
+            all_rows = conn.execute(
+                "SELECT * FROM complaints WHERE user_id = ? ORDER BY id DESC",
+                (user["id"],),
+            ).fetchall()
+            ship_rows = conn.execute(
+                "SELECT id, route, status FROM shipments WHERE user_id = ? ORDER BY id DESC",
+                (user["id"],),
+            ).fetchall()
+
+        all_dicts = [_row_to_dict(r) for r in all_rows]
+        stats = {
+            "total": len(all_dicts),
+            "pending": sum(1 for c in all_dicts if c["status"] in {"Submitted", "Under Review", "Awaiting Response"}),
+            "in_progress": sum(1 for c in all_dicts if c["status"] == "In Progress"),
+            "resolved": sum(1 for c in all_dicts if c["status"] == "Resolved"),
+        }
+
+        filtered = all_dicts
+        if category and category != "all":
+            filtered = [c for c in filtered if c["category"] == category]
+        if status_f and status_f != "all":
+            filtered = [c for c in filtered if c["status"] == status_f]
+        if priority_f and priority_f != "all":
+            filtered = [c for c in filtered if c["priority"] == priority_f]
+        if date_f:
+            filtered = [c for c in filtered if str(c["created_at"]).startswith(date_f)]
+        if search:
+            filtered = [
+                c
+                for c in filtered
+                if search in (c.get("complaint_code") or "").lower()
+                or search in (c.get("shipment_ref") or "").lower()
+                or search in str(c.get("shipment_id") or "").lower()
+                or search in (c.get("title") or "").lower()
+                or search in (c.get("against_name") or "").lower()
+            ]
+
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "complaints": filtered,
+                "stats": stats,
+                "shipments": [_row_to_dict(s) for s in ship_rows],
+            },
+        )
+
+    def _build_complaint_detail(self, conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+        c_dict = _row_to_dict(row)
+        evidence = conn.execute(
+            """
+            SELECT id, complaint_id, uploaded_by_id, uploaded_by_name, doc_label,
+                   file_name, mime_type, file_size, created_at
+            FROM complaint_evidence
+            WHERE complaint_id = ?
+            ORDER BY id DESC
+            """,
+            (row["id"],),
+        ).fetchall()
+        timeline = conn.execute(
+            "SELECT * FROM complaint_messages WHERE complaint_id = ? ORDER BY id ASC",
+            (row["id"],),
+        ).fetchall()
+        shipment = None
+        if row["shipment_id"] is not None:
+            s_row = conn.execute("SELECT id, route, status, goods_type, partner_name FROM shipments WHERE id = ?", (row["shipment_id"],)).fetchone()
+            shipment = _row_to_dict(s_row) if s_row else None
+        return {
+            "complaint": c_dict,
+            "evidence": [_row_to_dict(e) for e in evidence],
+            "timeline": [_row_to_dict(t) for t in timeline],
+            "shipment": shipment,
+        }
+
+    def _get_complaint_detail(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, complaint_id: int
+    ) -> None:
+        row = conn.execute("SELECT * FROM complaints WHERE id = ?", (complaint_id,)).fetchone()
+        if not row:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Complaint not found.")
+            return
+        if user["role"] != "admin" and row["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to inspect this complaint.")
+            return
+        self._send_json(HTTPStatus.OK, self._build_complaint_detail(conn, row))
+
+    def _download_complaint_evidence(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, complaint_id: int, ev_id: int
+    ) -> None:
+        comp = conn.execute("SELECT id, user_id FROM complaints WHERE id = ?", (complaint_id,)).fetchone()
+        if not comp:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Complaint not found.")
+            return
+        if user["role"] != "admin" and comp["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to download evidence.")
+            return
+        ev = conn.execute(
+            "SELECT * FROM complaint_evidence WHERE id = ? AND complaint_id = ?",
+            (ev_id, complaint_id),
+        ).fetchone()
+        if not ev or not ev["content_base64"]:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Evidence file not found.")
+            return
+        try:
+            raw_bytes = base64.b64decode(ev["content_base64"])
+        except ValueError:
+            self._send_error_json(HTTPStatus.INTERNAL_SERVER_ERROR, "Evidence payload is corrupted.")
+            return
+        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", ev["file_name"] or f"evidence_{ev_id}.bin")
+        mime = ev["mime_type"] or "application/octet-stream"
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(raw_bytes)))
+        self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"')
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(raw_bytes)
+
+    def _post_complaint(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        category = str(body.get("category", "")).strip()
+        against_party = str(body.get("against_party", "")).strip()
+        against_name = str(body.get("against_name", "")).strip()
+        title = str(body.get("title", "")).strip()
+        description = str(body.get("description", "")).strip()
+        priority = str(body.get("priority", "Medium")).strip() or "Medium"
+        raw_ship_id = body.get("shipment_id")
+        shipment_ref = str(body.get("shipment_ref", "")).strip()
+
+        if category not in ALLOWED_COMPLAINT_CATEGORIES:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid complaint category.")
+            return
+        if against_party not in ALLOWED_COMPLAINT_AGAINST:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid party selection for Against Whom.")
+            return
+        if priority not in ALLOWED_COMPLAINT_PRIORITIES:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid priority level.")
+            return
+        if len(title) < 3 or len(description) < 5:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "Complaint title (min 3 chars) and detailed description (min 5 chars) are required.",
+            )
+            return
+
+        verified_ship_id: Optional[int] = None
+        if raw_ship_id is not None and str(raw_ship_id).strip() != "":
+            try:
+                sid = int(raw_ship_id)
+            except (TypeError, ValueError):
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid shipment_id.")
+                return
+            s_row = conn.execute("SELECT id, user_id, route FROM shipments WHERE id = ?", (sid,)).fetchone()
+            if not s_row:
+                self._send_error_json(HTTPStatus.NOT_FOUND, "Linked shipment not found.")
+                return
+            if user["role"] != "admin" and s_row["user_id"] != user["id"]:
+                self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized for linked shipment.")
+                return
+            verified_ship_id = sid
+            if not shipment_ref:
+                shipment_ref = f"SHP-{sid} ({s_row['route']})"
+        elif not shipment_ref:
+            shipment_ref = "General / Unlinked"
+
+        file_name = str(body.get("file_name", "")).strip()
+        mime_type = str(body.get("mime_type", "")).strip()
+        raw_b64 = str(body.get("content_base64", "")).strip()
+        clean_b64, file_size = self._decode_complaint_attachment(raw_b64)
+        if file_size is None:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid base64 attachment encoding.")
+            return
+        if file_size == -1:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Attachment exceeds 1.5 MB limit.")
+            return
+
+        now = utc_now_iso()
+        year = datetime.now(timezone.utc).year
+        with conn:
+            seq = conn.execute("SELECT COALESCE(MAX(id), 0) + 1001 FROM complaints").fetchone()[0]
+            complaint_code = f"CMP-{year}-{seq}"
+            while conn.execute("SELECT 1 FROM complaints WHERE complaint_code = ?", (complaint_code,)).fetchone():
+                seq += 1
+                complaint_code = f"CMP-{year}-{seq}"
+
+            cur = conn.execute(
+                """
+                INSERT INTO complaints (
+                    complaint_code, user_id, raised_by_name, raised_by_role, category,
+                    shipment_id, shipment_ref, against_party, against_name, assigned_to,
+                    title, description, priority, status, is_escalated, escalation_reason,
+                    resolution_summary, created_at, updated_at, resolved_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Dispute Resolution Desk', ?, ?, ?, 'Submitted', 0, '', '', ?, ?, NULL)
+                """,
+                (
+                    complaint_code,
+                    user["id"],
+                    user["name"],
+                    user["role"].title(),
+                    category,
+                    verified_ship_id,
+                    shipment_ref,
+                    against_party,
+                    against_name,
+                    title,
+                    description,
+                    priority,
+                    now,
+                    now,
+                ),
+            )
+            cid = cur.lastrowid
+            conn.execute(
+                """
+                INSERT INTO complaint_messages (complaint_id, sender_id, sender_name, sender_role, entry_type, body, created_at)
+                VALUES (?, ?, ?, ?, 'Status Update', ?, ?)
+                """,
+                (
+                    cid,
+                    user["id"],
+                    user["name"],
+                    user["role"].title(),
+                    f"Complaint {complaint_code} raised ({category}, Priority: {priority}) against {against_party}.",
+                    now,
+                ),
+            )
+            if file_name and clean_b64:
+                conn.execute(
+                    """
+                    INSERT INTO complaint_evidence (
+                        complaint_id, uploaded_by_id, uploaded_by_name, doc_label,
+                        file_name, mime_type, file_size, content_base64, created_at
+                    )
+                    VALUES (?, ?, ?, 'Initial Evidence / Invoice', ?, ?, ?, ?, ?)
+                    """,
+                    (cid, user["id"], user["name"], file_name, mime_type, file_size, clean_b64, now),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO complaint_messages (complaint_id, sender_id, sender_name, sender_role, entry_type, body, created_at)
+                    VALUES (?, ?, ?, ?, 'Evidence', ?, ?)
+                    """,
+                    (cid, user["id"], user["name"], user["role"].title(), f"Uploaded supporting file: {file_name}", now),
+                )
+            row = conn.execute("SELECT * FROM complaints WHERE id = ?", (cid,)).fetchone()
+            detail = self._build_complaint_detail(conn, row)
+
+        self._send_json(HTTPStatus.CREATED, detail)
+
+    def _post_complaint_message(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, complaint_id: int, body: dict[str, Any]
+    ) -> None:
+        comp = conn.execute("SELECT * FROM complaints WHERE id = ?", (complaint_id,)).fetchone()
+        if not comp:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Complaint not found.")
+            return
+        if user["role"] != "admin" and comp["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to post on this complaint.")
+            return
+
+        msg_body = str(body.get("body", "")).strip()
+        if not msg_body:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Message text is required.")
+            return
+        sender_role = str(body.get("sender_role", user["role"].title())).strip() or user["role"].title()
+        now = utc_now_iso()
+
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO complaint_messages (complaint_id, sender_id, sender_name, sender_role, entry_type, body, created_at)
+                VALUES (?, ?, ?, ?, 'Message', ?, ?)
+                """,
+                (complaint_id, user["id"], user["name"], sender_role, msg_body, now),
+            )
+            conn.execute("UPDATE complaints SET updated_at = ? WHERE id = ?", (now, complaint_id))
+            row = conn.execute("SELECT * FROM complaints WHERE id = ?", (complaint_id,)).fetchone()
+            detail = self._build_complaint_detail(conn, row)
+
+        self._send_json(HTTPStatus.CREATED, detail)
+
+    def _post_complaint_evidence(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, complaint_id: int, body: dict[str, Any]
+    ) -> None:
+        comp = conn.execute("SELECT * FROM complaints WHERE id = ?", (complaint_id,)).fetchone()
+        if not comp:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Complaint not found.")
+            return
+        if user["role"] != "admin" and comp["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to upload evidence.")
+            return
+
+        doc_label = str(body.get("doc_label", "Additional Evidence")).strip() or "Additional Evidence"
+        file_name = str(body.get("file_name", "")).strip()
+        mime_type = str(body.get("mime_type", "")).strip()
+        clean_b64, file_size = self._decode_complaint_attachment(str(body.get("content_base64", "")))
+
+        if not file_name or not clean_b64 or file_size is None or file_size <= 0:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "A valid file attachment (under 1.5 MB) is required.")
+            return
+
+        now = utc_now_iso()
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO complaint_evidence (
+                    complaint_id, uploaded_by_id, uploaded_by_name, doc_label,
+                    file_name, mime_type, file_size, content_base64, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (complaint_id, user["id"], user["name"], doc_label, file_name, mime_type, file_size, clean_b64, now),
+            )
+            conn.execute(
+                """
+                INSERT INTO complaint_messages (complaint_id, sender_id, sender_name, sender_role, entry_type, body, created_at)
+                VALUES (?, ?, ?, ?, 'Evidence', ?, ?)
+                """,
+                (complaint_id, user["id"], user["name"], user["role"].title(), f"Added evidence ({doc_label}): {file_name}", now),
+            )
+            conn.execute("UPDATE complaints SET updated_at = ? WHERE id = ?", (now, complaint_id))
+            row = conn.execute("SELECT * FROM complaints WHERE id = ?", (complaint_id,)).fetchone()
+            detail = self._build_complaint_detail(conn, row)
+
+        self._send_json(HTTPStatus.CREATED, detail)
+
+    def _post_complaint_escalate(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, complaint_id: int, body: dict[str, Any]
+    ) -> None:
+        comp = conn.execute("SELECT * FROM complaints WHERE id = ?", (complaint_id,)).fetchone()
+        if not comp:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Complaint not found.")
+            return
+        if user["role"] != "admin" and comp["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to escalate this complaint.")
+            return
+        if comp["status"] in {"Resolved", "Rejected"}:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Closed complaints cannot be escalated.")
+            return
+
+        reason = str(body.get("reason", "")).strip() or "Unresolved beyond SLA; escalated to Senior Dispute Review."
+        now = utc_now_iso()
+        new_status = "Under Review" if comp["status"] == "Submitted" else comp["status"]
+
+        with conn:
+            conn.execute(
+                """
+                UPDATE complaints
+                SET is_escalated = 1, escalation_reason = ?, priority = 'High',
+                    assigned_to = 'Senior Escalation Panel', status = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (reason, new_status, now, complaint_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO complaint_messages (complaint_id, sender_id, sender_name, sender_role, entry_type, body, created_at)
+                VALUES (?, ?, ?, ?, 'Escalation', ?, ?)
+                """,
+                (complaint_id, user["id"], user["name"], user["role"].title(), f"ESCALATED: {reason}", now),
+            )
+            row = conn.execute("SELECT * FROM complaints WHERE id = ?", (complaint_id,)).fetchone()
+            detail = self._build_complaint_detail(conn, row)
+
+        self._send_json(HTTPStatus.OK, detail)
+
+    def _detect_coco_conflict(
+        self,
+        conn: sqlite3.Connection,
+        exclude_task_id: Optional[int],
+        partner_id: Optional[int],
+        warehouse_slot: str,
+        pickup_time: str,
+        delivery_time: str,
+    ) -> tuple[int, str]:
+        if pickup_time and delivery_time and pickup_time >= delivery_time:
+            return 1, "Delivery schedule must be after pickup time."
+
+        existing = conn.execute(
+            """
+            SELECT id, task_code, partner_id, warehouse_slot, pickup_time, delivery_time, status
+            FROM coco_coordination_tasks
+            WHERE status NOT IN ('Completed', 'Handed Over')
+            """
+        ).fetchall()
+        for t in existing:
+            if exclude_task_id is not None and t["id"] == exclude_task_id:
+                continue
+            overlap = (
+                bool(pickup_time and delivery_time and t["pickup_time"] and t["delivery_time"])
+                and pickup_time < t["delivery_time"]
+                and t["pickup_time"] < delivery_time
+            )
+            if not overlap:
+                continue
+            if warehouse_slot and t["warehouse_slot"] and warehouse_slot.strip().lower() == t["warehouse_slot"].strip().lower():
+                return 1, f"Warehouse slot '{warehouse_slot}' overlaps with {t['task_code']}."
+            if partner_id is not None and t["partner_id"] == partner_id:
+                return 1, f"Assigned partner already scheduled on overlapping task {t['task_code']}."
+        return 0, ""
+
+    def _get_coco_coordination(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, query: dict[str, list[str]]
+    ) -> None:
+        status_f = (query.get("status", ["all"])[0] or "all").strip()
+        conflicts_only = (query.get("conflicts_only", ["0"])[0] or "0").strip().lower() in {"1", "true"}
+        is_admin = user["role"] == "admin"
+
+        if is_admin:
+            rows = conn.execute("SELECT * FROM coco_coordination_tasks ORDER BY id DESC").fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM coco_coordination_tasks WHERE user_id = ? ORDER BY id DESC",
+                (user["id"],),
+            ).fetchall()
+
+        all_tasks = [_row_to_dict(r) for r in rows]
+        filtered = all_tasks
+        if status_f and status_f != "all":
+            filtered = [t for t in filtered if t["status"] == status_f]
+        if conflicts_only:
+            filtered = [t for t in filtered if t["conflict_flag"]]
+
+        warehouses = conn.execute(
+            "SELECT id, name, location, availability_status, capacity_note FROM providers WHERE category = 'Warehouse' ORDER BY id ASC LIMIT 8"
+        ).fetchall()
+        transporters = conn.execute(
+            "SELECT id, name, location, availability_status, capacity_note, lanes FROM providers WHERE category IN ('Transporter', 'Freight Forwarder') ORDER BY id ASC LIMIT 12"
+        ).fetchall()
+
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "tasks": filtered,
+                "conflicts_count": sum(1 for t in all_tasks if t["conflict_flag"] and t["status"] != "Completed"),
+                "pending_approvals_count": sum(1 for t in all_tasks if t["approval_status"] == "Pending"),
+                "warehouses": [_row_to_dict(w) for w in warehouses],
+                "transporters": [_row_to_dict(t) for t in transporters],
+            },
+        )
+
+    def _post_coco_coordination(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        title = str(body.get("title", "")).strip()
+        task_type = str(body.get("task_type", "Pickup Schedule")).strip() or "Pickup Schedule"
+        assigned_to = str(body.get("assigned_to", "")).strip() or user["name"]
+        location = str(body.get("location", "")).strip()
+        warehouse_name = str(body.get("warehouse_name", "")).strip()
+        warehouse_slot = str(body.get("warehouse_slot", "")).strip()
+        transporter_schedule = str(body.get("transporter_schedule", "")).strip()
+        pickup_time = str(body.get("pickup_time", "")).strip()
+        delivery_time = str(body.get("delivery_time", "")).strip()
+        handover_notes = str(body.get("handover_notes", "")).strip()
+
+        if len(title) < 3 or not location or not pickup_time or not delivery_time:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "Task title, location, pickup_time, and delivery_time are required.",
+            )
+            return
+
+        partner_id: Optional[int] = None
+        partner_name = str(body.get("partner_name", "")).strip()
+        if body.get("partner_id"):
+            try:
+                partner_id = int(body["partner_id"])
+                prow = conn.execute("SELECT id, name FROM providers WHERE id = ?", (partner_id,)).fetchone()
+                if prow:
+                    partner_name = prow["name"]
+            except (TypeError, ValueError):
+                partner_id = None
+
+        connection_id: Optional[int] = None
+        if body.get("connection_id"):
+            try:
+                connection_id = int(body["connection_id"])
+            except (TypeError, ValueError):
+                connection_id = None
+
+        shipment_id: Optional[int] = None
+        if body.get("shipment_id"):
+            try:
+                shipment_id = int(body["shipment_id"])
+            except (TypeError, ValueError):
+                shipment_id = None
+
+        conflict_flag, conflict_reason = self._detect_coco_conflict(
+            conn, None, partner_id, warehouse_slot, pickup_time, delivery_time
+        )
+        now = utc_now_iso()
+        year = datetime.now(timezone.utc).year
+
+        with conn:
+            seq = conn.execute("SELECT COALESCE(MAX(id), 0) + 101 FROM coco_coordination_tasks").fetchone()[0]
+            task_code = f"COCO-{year}-{seq}"
+            while conn.execute("SELECT 1 FROM coco_coordination_tasks WHERE task_code = ?", (task_code,)).fetchone():
+                seq += 1
+                task_code = f"COCO-{year}-{seq}"
+
+            cur = conn.execute(
+                """
+                INSERT INTO coco_coordination_tasks (
+                    task_code, user_id, connection_id, shipment_id, partner_id, partner_name,
+                    title, task_type, assigned_to, location, warehouse_name, warehouse_slot,
+                    transporter_schedule, pickup_time, delivery_time, status, handover_notes,
+                    conflict_flag, conflict_reason, approval_status, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Scheduled', ?, ?, ?, 'Pending', ?, ?)
+                """,
+                (
+                    task_code,
+                    user["id"],
+                    connection_id,
+                    shipment_id,
+                    partner_id,
+                    partner_name or "Partner Operations",
+                    title,
+                    task_type,
+                    assigned_to,
+                    location,
+                    warehouse_name,
+                    warehouse_slot,
+                    transporter_schedule,
+                    pickup_time,
+                    delivery_time,
+                    handover_notes,
+                    conflict_flag,
+                    conflict_reason,
+                    now,
+                    now,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO coco_notifications (user_id, category, title, message, is_read, created_at)
+                VALUES (?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    user["id"],
+                    "Conflict Alert" if conflict_flag else "Task Assignment",
+                    f"{'Conflict Detected' if conflict_flag else 'Task Scheduled'}: {task_code}",
+                    conflict_reason if conflict_flag else f"{title} assigned to {assigned_to} ({pickup_time} → {delivery_time}).",
+                    now,
+                ),
+            )
+            row = conn.execute("SELECT * FROM coco_coordination_tasks WHERE id = ?", (cur.lastrowid,)).fetchone()
+
+        self._send_json(HTTPStatus.CREATED, {"task": _row_to_dict(row)})
+
+    def _patch_coco_coordination(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, task_id: int, body: dict[str, Any]
+    ) -> None:
+        task = conn.execute("SELECT * FROM coco_coordination_tasks WHERE id = ?", (task_id,)).fetchone()
+        if not task:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Coordination task not found.")
+            return
+        if user["role"] not in {"admin", "operator"} and task["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to update this coordination task.")
+            return
+
+        status = str(body.get("status", task["status"])).strip()
+        if status not in ALLOWED_COCO_TASK_STATUSES:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid coordination task status.")
+            return
+
+        approval_status = str(body.get("approval_status", task["approval_status"])).strip()
+        if approval_status not in ALLOWED_COCO_APPROVALS:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid approval status.")
+            return
+
+        pickup_time = str(body.get("pickup_time", task["pickup_time"])).strip()
+        delivery_time = str(body.get("delivery_time", task["delivery_time"])).strip()
+        warehouse_slot = str(body.get("warehouse_slot", task["warehouse_slot"])).strip()
+        handover_notes = str(body.get("handover_notes", task["handover_notes"])).strip()
+        assigned_to = str(body.get("assigned_to", task["assigned_to"])).strip() or task["assigned_to"]
+
+        conflict_flag, conflict_reason = (
+            (0, "")
+            if status in {"Completed", "Handed Over"}
+            else self._detect_coco_conflict(
+                conn, task_id, task["partner_id"], warehouse_slot, pickup_time, delivery_time
+            )
+        )
+        now = utc_now_iso()
+
+        with conn:
+            conn.execute(
+                """
+                UPDATE coco_coordination_tasks
+                SET status = ?, approval_status = ?, pickup_time = ?, delivery_time = ?,
+                    warehouse_slot = ?, handover_notes = ?, assigned_to = ?,
+                    conflict_flag = ?, conflict_reason = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    status,
+                    approval_status,
+                    pickup_time,
+                    delivery_time,
+                    warehouse_slot,
+                    handover_notes,
+                    assigned_to,
+                    conflict_flag,
+                    conflict_reason,
+                    now,
+                    task_id,
+                ),
+            )
+            notif_cat = "Handover" if status in {"Handover Pending", "Handed Over", "Completed"} else "Schedule Change"
+            conn.execute(
+                """
+                INSERT INTO coco_notifications (user_id, category, title, message, is_read, created_at)
+                VALUES (?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    task["user_id"],
+                    notif_cat,
+                    f"{task['task_code']} → {status} ({approval_status})",
+                    handover_notes or f"Schedule updated: {pickup_time} → {delivery_time}.",
+                    now,
+                ),
+            )
+            updated = conn.execute("SELECT * FROM coco_coordination_tasks WHERE id = ?", (task_id,)).fetchone()
+
+        self._send_json(HTTPStatus.OK, {"task": _row_to_dict(updated)})
+
+    def _get_coco_activity(self, conn: sqlite3.Connection, user: sqlite3.Row) -> None:
+        is_admin = user["role"] == "admin"
+        uid = user["id"]
+
+        if is_admin:
+            conns = conn.execute(
+                """
+                SELECT c.*, p.category, p.location, p.contact_email, p.contact_phone
+                FROM connect_connections c
+                JOIN providers p ON p.id = c.provider_id
+                ORDER BY c.id DESC
+                """
+            ).fetchall()
+            tasks = conn.execute("SELECT * FROM coco_coordination_tasks ORDER BY id DESC").fetchall()
+            notifs = conn.execute("SELECT * FROM coco_notifications ORDER BY id DESC LIMIT 15").fetchall()
+            msgs = conn.execute(
+                """
+                SELECT m.*, p.name AS partner_name
+                FROM connect_messages m
+                JOIN connect_connections c ON c.id = m.connection_id
+                JOIN providers p ON p.id = c.provider_id
+                ORDER BY m.id DESC LIMIT 8
+                """
+            ).fetchall()
+        else:
+            conns = conn.execute(
+                """
+                SELECT c.*, p.category, p.location, p.contact_email, p.contact_phone
+                FROM connect_connections c
+                JOIN providers p ON p.id = c.provider_id
+                WHERE c.user_id = ?
+                ORDER BY c.id DESC
+                """,
+                (uid,),
+            ).fetchall()
+            tasks = conn.execute(
+                "SELECT * FROM coco_coordination_tasks WHERE user_id = ? ORDER BY id DESC",
+                (uid,),
+            ).fetchall()
+            notifs = conn.execute(
+                "SELECT * FROM coco_notifications WHERE user_id = ? ORDER BY id DESC LIMIT 15",
+                (uid,),
+            ).fetchall()
+            msgs = conn.execute(
+                """
+                SELECT m.*, p.name AS partner_name
+                FROM connect_messages m
+                JOIN connect_connections c ON c.id = m.connection_id
+                JOIN providers p ON p.id = c.provider_id
+                WHERE c.user_id = ?
+                ORDER BY m.id DESC LIMIT 8
+                """,
+                (uid,),
+            ).fetchall()
+
+        conn_list = [_row_to_dict(c) for c in conns]
+        task_list = [_row_to_dict(t) for t in tasks]
+        notif_list = [_row_to_dict(n) for n in notifs]
+        msg_list = [_row_to_dict(m) for m in msgs]
+
+        pending_conns = [c for c in conn_list if c["status"] == "Pending"]
+        active_partners = [c for c in conn_list if c["status"] in {"Connected", "Accepted"}]
+        ongoing_tasks = [t for t in task_list if t["status"] != "Completed"]
+        pending_approvals = [t for t in task_list if t["approval_status"] == "Pending"]
+        conflict_tasks = [t for t in task_list if t["conflict_flag"] and t["status"] != "Completed"]
+        upcoming_schedules = sorted(ongoing_tasks, key=lambda t: t["pickup_time"])[:6]
+
+        recent_activities = []
+        for t in task_list[:5]:
+            recent_activities.append(
+                {
+                    "type": t["task_type"],
+                    "title": f"{t['task_code']}: {t['title']}",
+                    "detail": f"{t['partner_name']} · {t['status']} ({t['approval_status']})",
+                    "timestamp": t["updated_at"],
+                }
+            )
+        for m in msg_list[:4]:
+            recent_activities.append(
+                {
+                    "type": "Partner Message",
+                    "title": f"{m['sender_name']} → {m['partner_name']}",
+                    "detail": m["body"],
+                    "timestamp": m["created_at"],
+                }
+            )
+        recent_activities.sort(key=lambda a: str(a["timestamp"]), reverse=True)
+
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "stats": {
+                    "pending_connections": len(pending_conns),
+                    "active_partnerships": len(active_partners),
+                    "ongoing_tasks": len(ongoing_tasks),
+                    "pending_approvals": len(pending_approvals),
+                    "conflicts_count": len(conflict_tasks),
+                },
+                "pending_connections": pending_conns,
+                "active_partnerships": active_partners,
+                "upcoming_schedules": upcoming_schedules,
+                "pending_approvals": pending_approvals,
+                "conflict_tasks": conflict_tasks,
+                "recent_activities": recent_activities[:8],
+                "notifications": notif_list,
+                "unread_notifications": sum(1 for n in notif_list if not n["is_read"]),
+            },
+        )
+
+    def _post_coco_notification_read(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, notif_id: int
+    ) -> None:
+        row = conn.execute("SELECT * FROM coco_notifications WHERE id = ?", (notif_id,)).fetchone()
+        if not row:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Notification not found.")
+            return
+        if user["role"] != "admin" and row["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized.")
+            return
+        with conn:
+            conn.execute("UPDATE coco_notifications SET is_read = 1 WHERE id = ?", (notif_id,))
+        self._send_json(HTTPStatus.OK, {"read": True, "id": notif_id})
+
+    def _post_coco_notifications_read_all(
+        self, conn: sqlite3.Connection, user: sqlite3.Row
+    ) -> None:
+        with conn:
+            if user["role"] == "admin":
+                conn.execute("UPDATE coco_notifications SET is_read = 1")
+            else:
+                conn.execute("UPDATE coco_notifications SET is_read = 1 WHERE user_id = ?", (user["id"],))
+        self._send_json(HTTPStatus.OK, {"readAll": True})
+
+    def _patch_complaint(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, complaint_id: int, body: dict[str, Any]
+    ) -> None:
+        if user["role"] != "admin":
+            self._send_error_json(
+                HTTPStatus.FORBIDDEN,
+                "Only administrators can update official complaint status or assignment.",
+            )
+            return
+
+        comp = conn.execute("SELECT * FROM complaints WHERE id = ?", (complaint_id,)).fetchone()
+        if not comp:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Complaint not found.")
+            return
+
+        new_status = str(body.get("status", comp["status"])).strip()
+        if new_status not in ALLOWED_COMPLAINT_STATUSES:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid complaint status.")
+            return
+
+        assigned_to = str(body.get("assigned_to", comp["assigned_to"])).strip() or comp["assigned_to"]
+        resolution_summary = str(body.get("resolution_summary", comp["resolution_summary"])).strip()
+        now = utc_now_iso()
+        resolved_at = now if new_status in {"Resolved", "Rejected"} else None
+
+        with conn:
+            conn.execute(
+                """
+                UPDATE complaints
+                SET status = ?, assigned_to = ?, resolution_summary = ?, updated_at = ?, resolved_at = ?
+                WHERE id = ?
+                """,
+                (new_status, assigned_to, resolution_summary, now, resolved_at, complaint_id),
+            )
+            entry_type = "Resolution" if new_status in {"Resolved", "Rejected"} else "Status Update"
+            note = f"Status changed to {new_status} (Assigned: {assigned_to})."
+            if resolution_summary:
+                note += f" Note: {resolution_summary}"
+            conn.execute(
+                """
+                INSERT INTO complaint_messages (complaint_id, sender_id, sender_name, sender_role, entry_type, body, created_at)
+                VALUES (?, ?, ?, 'Admin', ?, ?, ?)
+                """,
+                (complaint_id, user["id"], user["name"], entry_type, note, now),
+            )
+            row = conn.execute("SELECT * FROM complaints WHERE id = ?", (complaint_id,)).fetchone()
+            detail = self._build_complaint_detail(conn, row)
+
+        self._send_json(HTTPStatus.OK, detail)
+
+    def _detect_coco_conflict(
+        self,
+        conn: sqlite3.Connection,
+        exclude_task_id: Optional[int],
+        partner_id: Optional[int],
+        warehouse_slot: str,
+        pickup_time: str,
+        delivery_time: str,
+    ) -> tuple[int, str]:
+        if pickup_time and delivery_time and pickup_time >= delivery_time:
+            return 1, "Delivery schedule must be after pickup time."
+
+        existing = conn.execute(
+            """
+            SELECT id, task_code, partner_id, warehouse_slot, pickup_time, delivery_time, status
+            FROM coco_coordination_tasks
+            WHERE status NOT IN ('Completed', 'Handed Over')
+            """
+        ).fetchall()
+        for t in existing:
+            if exclude_task_id is not None and t["id"] == exclude_task_id:
+                continue
+            overlap = (
+                bool(pickup_time and delivery_time and t["pickup_time"] and t["delivery_time"])
+                and pickup_time < t["delivery_time"]
+                and t["pickup_time"] < delivery_time
+            )
+            if not overlap:
+                continue
+            if warehouse_slot and t["warehouse_slot"] and warehouse_slot.strip().lower() == t["warehouse_slot"].strip().lower():
+                return 1, f"Warehouse slot '{warehouse_slot}' overlaps with {t['task_code']}."
+            if partner_id is not None and t["partner_id"] == partner_id:
+                return 1, f"Assigned partner already scheduled on overlapping task {t['task_code']}."
+        return 0, ""
+
+    def _get_coco_coordination(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, query: dict[str, list[str]]
+    ) -> None:
+        status_f = (query.get("status", ["all"])[0] or "all").strip()
+        conflicts_only = (query.get("conflicts_only", ["0"])[0] or "0").strip().lower() in {"1", "true"}
+        is_admin = user["role"] == "admin"
+
+        if is_admin:
+            rows = conn.execute("SELECT * FROM coco_coordination_tasks ORDER BY id DESC").fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM coco_coordination_tasks WHERE user_id = ? ORDER BY id DESC",
+                (user["id"],),
+            ).fetchall()
+
+        all_tasks = [_row_to_dict(r) for r in rows]
+        filtered = all_tasks
+        if status_f and status_f != "all":
+            filtered = [t for t in filtered if t["status"] == status_f]
+        if conflicts_only:
+            filtered = [t for t in filtered if t["conflict_flag"]]
+
+        warehouses = conn.execute(
+            "SELECT id, name, location, availability_status, capacity_note FROM providers WHERE category = 'Warehouse' ORDER BY id ASC LIMIT 8"
+        ).fetchall()
+        transporters = conn.execute(
+            "SELECT id, name, location, availability_status, capacity_note, lanes FROM providers WHERE category IN ('Transporter', 'Freight Forwarder') ORDER BY id ASC LIMIT 12"
+        ).fetchall()
+
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "tasks": filtered,
+                "conflicts_count": sum(1 for t in all_tasks if t["conflict_flag"] and t["status"] != "Completed"),
+                "pending_approvals_count": sum(1 for t in all_tasks if t["approval_status"] == "Pending"),
+                "warehouses": [_row_to_dict(w) for w in warehouses],
+                "transporters": [_row_to_dict(t) for t in transporters],
+            },
+        )
+
+    def _post_coco_coordination(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        title = str(body.get("title", "")).strip()
+        task_type = str(body.get("task_type", "Pickup Schedule")).strip() or "Pickup Schedule"
+        assigned_to = str(body.get("assigned_to", "")).strip() or user["name"]
+        location = str(body.get("location", "")).strip()
+        warehouse_name = str(body.get("warehouse_name", "")).strip()
+        warehouse_slot = str(body.get("warehouse_slot", "")).strip()
+        transporter_schedule = str(body.get("transporter_schedule", "")).strip()
+        pickup_time = str(body.get("pickup_time", "")).strip()
+        delivery_time = str(body.get("delivery_time", "")).strip()
+        handover_notes = str(body.get("handover_notes", "")).strip()
+
+        if len(title) < 3 or not location or not pickup_time or not delivery_time:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "Task title, location, pickup_time, and delivery_time are required.",
+            )
+            return
+
+        partner_id: Optional[int] = None
+        partner_name = str(body.get("partner_name", "")).strip()
+        if body.get("partner_id"):
+            try:
+                partner_id = int(body["partner_id"])
+                prow = conn.execute("SELECT id, name FROM providers WHERE id = ?", (partner_id,)).fetchone()
+                if prow:
+                    partner_name = prow["name"]
+            except (TypeError, ValueError):
+                partner_id = None
+
+        connection_id: Optional[int] = None
+        if body.get("connection_id"):
+            try:
+                connection_id = int(body["connection_id"])
+            except (TypeError, ValueError):
+                connection_id = None
+
+        shipment_id: Optional[int] = None
+        if body.get("shipment_id"):
+            try:
+                shipment_id = int(body["shipment_id"])
+            except (TypeError, ValueError):
+                shipment_id = None
+
+        conflict_flag, conflict_reason = self._detect_coco_conflict(
+            conn, None, partner_id, warehouse_slot, pickup_time, delivery_time
+        )
+        now = utc_now_iso()
+        year = datetime.now(timezone.utc).year
+
+        with conn:
+            seq = conn.execute("SELECT COALESCE(MAX(id), 0) + 101 FROM coco_coordination_tasks").fetchone()[0]
+            task_code = f"COCO-{year}-{seq}"
+            while conn.execute("SELECT 1 FROM coco_coordination_tasks WHERE task_code = ?", (task_code,)).fetchone():
+                seq += 1
+                task_code = f"COCO-{year}-{seq}"
+
+            cur = conn.execute(
+                """
+                INSERT INTO coco_coordination_tasks (
+                    task_code, user_id, connection_id, shipment_id, partner_id, partner_name,
+                    title, task_type, assigned_to, location, warehouse_name, warehouse_slot,
+                    transporter_schedule, pickup_time, delivery_time, status, handover_notes,
+                    conflict_flag, conflict_reason, approval_status, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Scheduled', ?, ?, ?, 'Pending', ?, ?)
+                """,
+                (
+                    task_code,
+                    user["id"],
+                    connection_id,
+                    shipment_id,
+                    partner_id,
+                    partner_name or "Partner Operations",
+                    title,
+                    task_type,
+                    assigned_to,
+                    location,
+                    warehouse_name,
+                    warehouse_slot,
+                    transporter_schedule,
+                    pickup_time,
+                    delivery_time,
+                    handover_notes,
+                    conflict_flag,
+                    conflict_reason,
+                    now,
+                    now,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO coco_notifications (user_id, category, title, message, is_read, created_at)
+                VALUES (?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    user["id"],
+                    "Conflict Alert" if conflict_flag else "Task Assignment",
+                    f"{'Conflict Detected' if conflict_flag else 'Task Scheduled'}: {task_code}",
+                    conflict_reason if conflict_flag else f"{title} assigned to {assigned_to} ({pickup_time} → {delivery_time}).",
+                    now,
+                ),
+            )
+            row = conn.execute("SELECT * FROM coco_coordination_tasks WHERE id = ?", (cur.lastrowid,)).fetchone()
+
+        self._send_json(HTTPStatus.CREATED, {"task": _row_to_dict(row)})
+
+    def _patch_coco_coordination(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, task_id: int, body: dict[str, Any]
+    ) -> None:
+        task = conn.execute("SELECT * FROM coco_coordination_tasks WHERE id = ?", (task_id,)).fetchone()
+        if not task:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Coordination task not found.")
+            return
+        if user["role"] not in {"admin", "operator"} and task["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to update this coordination task.")
+            return
+
+        status = str(body.get("status", task["status"])).strip()
+        if status not in ALLOWED_COCO_TASK_STATUSES:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid coordination task status.")
+            return
+
+        approval_status = str(body.get("approval_status", task["approval_status"])).strip()
+        if approval_status not in ALLOWED_COCO_APPROVALS:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid approval status.")
+            return
+
+        pickup_time = str(body.get("pickup_time", task["pickup_time"])).strip()
+        delivery_time = str(body.get("delivery_time", task["delivery_time"])).strip()
+        warehouse_slot = str(body.get("warehouse_slot", task["warehouse_slot"])).strip()
+        handover_notes = str(body.get("handover_notes", task["handover_notes"])).strip()
+        assigned_to = str(body.get("assigned_to", task["assigned_to"])).strip() or task["assigned_to"]
+
+        conflict_flag, conflict_reason = (
+            (0, "")
+            if status in {"Completed", "Handed Over"}
+            else self._detect_coco_conflict(
+                conn, task_id, task["partner_id"], warehouse_slot, pickup_time, delivery_time
+            )
+        )
+        now = utc_now_iso()
+
+        with conn:
+            conn.execute(
+                """
+                UPDATE coco_coordination_tasks
+                SET status = ?, approval_status = ?, pickup_time = ?, delivery_time = ?,
+                    warehouse_slot = ?, handover_notes = ?, assigned_to = ?,
+                    conflict_flag = ?, conflict_reason = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    status,
+                    approval_status,
+                    pickup_time,
+                    delivery_time,
+                    warehouse_slot,
+                    handover_notes,
+                    assigned_to,
+                    conflict_flag,
+                    conflict_reason,
+                    now,
+                    task_id,
+                ),
+            )
+            notif_cat = "Handover" if status in {"Handover Pending", "Handed Over", "Completed"} else "Schedule Change"
+            conn.execute(
+                """
+                INSERT INTO coco_notifications (user_id, category, title, message, is_read, created_at)
+                VALUES (?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    task["user_id"],
+                    notif_cat,
+                    f"{task['task_code']} → {status} ({approval_status})",
+                    handover_notes or f"Schedule updated: {pickup_time} → {delivery_time}.",
+                    now,
+                ),
+            )
+            updated = conn.execute("SELECT * FROM coco_coordination_tasks WHERE id = ?", (task_id,)).fetchone()
+
+        self._send_json(HTTPStatus.OK, {"task": _row_to_dict(updated)})
+
+    def _get_coco_activity(self, conn: sqlite3.Connection, user: sqlite3.Row) -> None:
+        is_admin = user["role"] == "admin"
+        uid = user["id"]
+
+        if is_admin:
+            conns = conn.execute(
+                """
+                SELECT c.*, p.category, p.location, p.contact_email, p.contact_phone
+                FROM connect_connections c
+                JOIN providers p ON p.id = c.provider_id
+                ORDER BY c.id DESC
+                """
+            ).fetchall()
+            tasks = conn.execute("SELECT * FROM coco_coordination_tasks ORDER BY id DESC").fetchall()
+            notifs = conn.execute("SELECT * FROM coco_notifications ORDER BY id DESC LIMIT 15").fetchall()
+            msgs = conn.execute(
+                """
+                SELECT m.*, p.name AS partner_name
+                FROM connect_messages m
+                JOIN connect_connections c ON c.id = m.connection_id
+                JOIN providers p ON p.id = c.provider_id
+                ORDER BY m.id DESC LIMIT 8
+                """
+            ).fetchall()
+        else:
+            conns = conn.execute(
+                """
+                SELECT c.*, p.category, p.location, p.contact_email, p.contact_phone
+                FROM connect_connections c
+                JOIN providers p ON p.id = c.provider_id
+                WHERE c.user_id = ?
+                ORDER BY c.id DESC
+                """,
+                (uid,),
+            ).fetchall()
+            tasks = conn.execute(
+                "SELECT * FROM coco_coordination_tasks WHERE user_id = ? ORDER BY id DESC",
+                (uid,),
+            ).fetchall()
+            notifs = conn.execute(
+                "SELECT * FROM coco_notifications WHERE user_id = ? ORDER BY id DESC LIMIT 15",
+                (uid,),
+            ).fetchall()
+            msgs = conn.execute(
+                """
+                SELECT m.*, p.name AS partner_name
+                FROM connect_messages m
+                JOIN connect_connections c ON c.id = m.connection_id
+                JOIN providers p ON p.id = c.provider_id
+                WHERE c.user_id = ?
+                ORDER BY m.id DESC LIMIT 8
+                """,
+                (uid,),
+            ).fetchall()
+
+        conn_list = [_row_to_dict(c) for c in conns]
+        task_list = [_row_to_dict(t) for t in tasks]
+        notif_list = [_row_to_dict(n) for n in notifs]
+        msg_list = [_row_to_dict(m) for m in msgs]
+
+        pending_conns = [c for c in conn_list if c["status"] == "Pending"]
+        active_partners = [c for c in conn_list if c["status"] in {"Connected", "Accepted"}]
+        ongoing_tasks = [t for t in task_list if t["status"] != "Completed"]
+        pending_approvals = [t for t in task_list if t["approval_status"] == "Pending"]
+        conflict_tasks = [t for t in task_list if t["conflict_flag"] and t["status"] != "Completed"]
+        upcoming_schedules = sorted(ongoing_tasks, key=lambda t: t["pickup_time"])[:6]
+
+        recent_activities = []
+        for t in task_list[:5]:
+            recent_activities.append(
+                {
+                    "type": t["task_type"],
+                    "title": f"{t['task_code']}: {t['title']}",
+                    "detail": f"{t['partner_name']} · {t['status']} ({t['approval_status']})",
+                    "timestamp": t["updated_at"],
+                }
+            )
+        for m in msg_list[:4]:
+            recent_activities.append(
+                {
+                    "type": "Partner Message",
+                    "title": f"{m['sender_name']} → {m['partner_name']}",
+                    "detail": m["body"],
+                    "timestamp": m["created_at"],
+                }
+            )
+        recent_activities.sort(key=lambda a: str(a["timestamp"]), reverse=True)
+
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "stats": {
+                    "pending_connections": len(pending_conns),
+                    "active_partnerships": len(active_partners),
+                    "ongoing_tasks": len(ongoing_tasks),
+                    "pending_approvals": len(pending_approvals),
+                    "conflicts_count": len(conflict_tasks),
+                },
+                "pending_connections": pending_conns,
+                "active_partnerships": active_partners,
+                "upcoming_schedules": upcoming_schedules,
+                "pending_approvals": pending_approvals,
+                "conflict_tasks": conflict_tasks,
+                "recent_activities": recent_activities[:8],
+                "notifications": notif_list,
+                "unread_notifications": sum(1 for n in notif_list if not n["is_read"]),
+            },
+        )
+
+    def _post_coco_notification_read(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, notif_id: int
+    ) -> None:
+        row = conn.execute("SELECT * FROM coco_notifications WHERE id = ?", (notif_id,)).fetchone()
+        if not row:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Notification not found.")
+            return
+        if user["role"] != "admin" and row["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized.")
+            return
+        with conn:
+            conn.execute("UPDATE coco_notifications SET is_read = 1 WHERE id = ?", (notif_id,))
+        self._send_json(HTTPStatus.OK, {"read": True, "id": notif_id})
+
+    def _post_coco_notifications_read_all(
+        self, conn: sqlite3.Connection, user: sqlite3.Row
+    ) -> None:
+        with conn:
+            if user["role"] == "admin":
+                conn.execute("UPDATE coco_notifications SET is_read = 1")
+            else:
+                conn.execute("UPDATE coco_notifications SET is_read = 1 WHERE user_id = ?", (user["id"],))
+        self._send_json(HTTPStatus.OK, {"readAll": True})
 
 
 class ReusableThreadingHTTPServer(ThreadingHTTPServer):

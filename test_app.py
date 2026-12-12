@@ -913,6 +913,760 @@ class Relay360IntegrationTest(unittest.TestCase):
         self.assertEqual(status, 201)
         self.assertIsNone(normal_ship["shipment"]["loop_id"])
 
+    def test_11_trucklink_map_pricing_otp_epod_and_erp(self) -> None:
+        client = _TestClient()
+        status, _ = client.request(
+            "POST",
+            "/api/auth/login",
+            {"email": "demo@relay360.in", "password": "Relay360@123"},
+        )
+        self.assertEqual(status, 200)
+
+        # 1. Nearby trucks & Mumbai -> Pune intercity quote with zero surge & overload flag
+        status, nearby = client.request(
+            "GET",
+            "/api/trucklink/nearby?route_mode=intercity&booking_mode=shared&material_type=Textiles&weight_tonnes=2.0",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(nearby["distanceKm"], 152.0)
+        self.assertGreaterEqual(len(nearby["trucks"]), 6)
+
+        tata_ace = next(t for t in nearby["trucks"] if t["vehicleType"] == "Tata Ace")
+        self.assertTrue(tata_ace["overloaded"])
+        self.assertEqual(tata_ace["surgeMultiplier"], 1.0)
+
+        pickup_truck = next(t for t in nearby["trucks"] if t["vehicleType"] == "Pickup")
+        self.assertFalse(pickup_truck["overloaded"])
+        self.assertEqual(
+            pickup_truck["totalAmount"],
+            pickup_truck["baseFare"] + pickup_truck["tollCharges"] + pickup_truck["loadingCharges"] + pickup_truck["gstAmount"],
+        )
+
+        # 2. Overload protection blocks booking > truck legal capacity (400)
+        status, _ = client.request(
+            "POST",
+            "/api/trucklink/bookings",
+            {
+                "truck_id": tata_ace["truckId"],
+                "weight_tonnes": 2.0,
+                "material_type": "Textiles",
+                "route_mode": "intercity",
+                "booking_mode": "shared",
+            },
+        )
+        self.assertEqual(status, 400)
+
+        # 3. Hazardous compliance check for Chemicals
+        status, _ = client.request(
+            "POST",
+            "/api/trucklink/bookings",
+            {
+                "truck_id": pickup_truck["truckId"],
+                "weight_tonnes": 1.5,
+                "material_type": "Chemicals",
+                "hazardous_declared": False,
+            },
+        )
+        self.assertEqual(status, 400)
+
+        hazmat_truck = next(t for t in nearby["trucks"] if "HAZMAT-OK" in t["permits"])
+        status, haz_bk = client.request(
+            "POST",
+            "/api/trucklink/bookings",
+            {
+                "truck_id": hazmat_truck["truckId"],
+                "weight_tonnes": 2.0,
+                "material_type": "Chemicals",
+                "hazardous_declared": True,
+                "route_mode": "intercity",
+                "booking_mode": "shared",
+                "payment_method": "Credit Net-15",
+            },
+        )
+        self.assertEqual(status, 201)
+        bk = haz_bk["booking"]
+        inv = haz_bk["invoice"]
+        self.assertEqual(inv["payment_status"], "Credit Net-15")
+        self.assertTrue(inv["lr_bilty_no"].startswith("LR-"))
+
+        # 4. Pickup OTP & Drop OTP + e-POD verification
+        status, _ = client.request(
+            "POST",
+            f"/api/trucklink/bookings/{bk['id']}/verify-otp",
+            {"stage": "pickup", "otp": "0000"},
+        )
+        self.assertEqual(status, 400)
+
+        status, p_ok = client.request(
+            "POST",
+            f"/api/trucklink/bookings/{bk['id']}/verify-otp",
+            {"stage": "pickup", "otp": bk["pickup_otp"]},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(p_ok["booking"]["status"], "In Transit")
+
+        status, d_ok = client.request(
+            "POST",
+            f"/api/trucklink/bookings/{bk['id']}/verify-otp",
+            {
+                "stage": "drop",
+                "otp": bk["drop_otp"],
+                "epod_receiver": "R. Deshmukh",
+                "epod_notes": "Sealed drums received intact",
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(d_ok["booking"]["status"], "Delivered")
+        self.assertEqual(d_ok["booking"]["epod_receiver"], "R. Deshmukh")
+
+        # 5. ERP Orders -> Dispatch, Contacts, Payment Reconciliation, Disputes & Reports
+        status, ord_res = client.request(
+            "POST",
+            "/api/erp/orders",
+            {
+                "customer_name": "Pune Auto Castings",
+                "sku": "SKU-CAST-88",
+                "material_type": "Steel / Metal",
+                "weight_tonnes": 3.0,
+                "pickup_address": "Wing-E1, E/1, Malad West, Mumbai",
+                "drop_address": "MIDC Pimpri, Pune",
+            },
+        )
+        self.assertEqual(status, 201)
+        oid = ord_res["order"]["id"]
+
+        status, disp_res = client.request("POST", f"/api/erp/orders/{oid}/dispatch", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(disp_res["order"]["order_status"], "Dispatched")
+
+        status, pay_res = client.request(
+            "POST",
+            "/api/erp/payments",
+            {"invoice_id": inv["id"], "method": "UPI"},
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(pay_res["payment"]["reconciled"], 1)
+
+        status, disp_tkt = client.request(
+            "POST",
+            "/api/trucklink/disputes",
+            {"booking_id": bk["id"], "category": "Fair Billing / Rate", "description": "Verify toll receipt"},
+        )
+        self.assertEqual(status, 201)
+
+        status, erp_ov = client.request("GET", "/api/erp/overview")
+        self.assertEqual(status, 200)
+        self.assertGreater(erp_ov["reports"]["costPerTon"], 0)
+        self.assertGreater(erp_ov["reports"]["costPerKm"], 0)
+
+    def test_12_mode_a_and_mode_b_multi_transport_collab(self) -> None:
+        comp_a = _TestClient()
+        comp_a.request("POST", "/api/auth/login", {"email": "operator@relay360.in", "password": "Operator@123"})
+
+        # 1. Mode A: Company A uploads partially loaded truck (8.0t total, 3.0t occupied -> 5.0t free)
+        status, t_res = comp_a.request(
+            "POST",
+            "/api/loop/collab/trucks",
+            {
+                "company_name": "Sahyadri Fleet Operators",
+                "truck_code": "MH-04-TA-5599",
+                "vehicle_type": "19ft Container",
+                "total_capacity_tonnes": 8.0,
+                "occupied_tonnes": 3.0,
+                "current_location": "Mumbai",
+                "destination": "Pune",
+                "route": "Mumbai → Panvel → Pune",
+                "rate_per_ton": 2000,
+            },
+        )
+        self.assertEqual(status, 201)
+        truck_id = t_res["truck"]["id"]
+        self.assertEqual(t_res["truck"]["available_capacity_tonnes"], 5.0)
+
+        # 2. Mode B: Company B searches for suitable transport options
+        comp_b = _TestClient()
+        comp_b.request("POST", "/api/auth/login", {"email": "demo@relay360.in", "password": "Relay360@123"})
+
+        status, match_res = comp_b.request(
+            "POST",
+            "/api/loop/collab/match",
+            {
+                "material_type": "Textiles",
+                "quantity_tonnes": 2.0,
+                "pickup_location": "Mumbai",
+                "delivery_destination": "Pune",
+            },
+        )
+        self.assertEqual(status, 200)
+        matched = next(m for m in match_res["matches"] if m["truckId"] == truck_id)
+        self.assertEqual(matched["combinedCharge"], 4000)
+
+        # 3. Mode B: Combine cargo into Company A's truck (available space drops 5.0 -> 3.0)
+        status, comb_res = comp_b.request(
+            "POST",
+            "/api/loop/collab/combine",
+            {
+                "company_truck_id": truck_id,
+                "company_b_name": "Mehta Agro Exports",
+                "material_type": "Textiles",
+                "quantity_tonnes": 2.0,
+                "pickup_location": "Mumbai",
+                "delivery_destination": "Pune",
+            },
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(comb_res["truck"]["available_capacity_tonnes"], 3.0)
+        bk_id = comb_res["booking"]["id"]
+
+        # 4. Exceeding remaining free space (4.0t > 3.0t) is blocked (400)
+        status, _ = comp_b.request(
+            "POST",
+            "/api/loop/collab/combine",
+            {
+                "company_truck_id": truck_id,
+                "quantity_tonnes": 4.0,
+                "pickup_location": "Mumbai",
+                "delivery_destination": "Pune",
+            },
+        )
+        self.assertEqual(status, 400)
+
+        # 5. Tracking & delivery confirmation
+        status, st1 = comp_a.request(
+            "POST",
+            f"/api/loop/collab/bookings/{bk_id}/status",
+            {"tracking_stage": "In Transit"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(st1["booking"]["tracking_stage"], "In Transit")
+
+        status, st2 = comp_a.request(
+            "POST",
+            f"/api/loop/collab/bookings/{bk_id}/status",
+            {"tracking_stage": "Combined Cargo Delivered"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(st2["booking"]["tracking_stage"], "Combined Cargo Delivered")
+
+    def test_13_connect_projects_multirfq_messaging_ratecards_and_erp_adapter(self) -> None:
+        client = _TestClient()
+        status, _ = client.request(
+            "POST",
+            "/api/auth/login",
+            {"email": "demo@relay360.in", "password": "Relay360@123"},
+        )
+        self.assertEqual(status, 200)
+
+        # 1. Shipping Line filter + logistics_only separation preserves electrical == 30
+        status, prov_all = client.request("GET", "/api/providers?logistics_only=1")
+        self.assertEqual(status, 200)
+        self.assertEqual(prov_all["counts"]["electrical"], 30)
+        self.assertGreaterEqual(prov_all["counts"]["shipping_lines"], 2)
+        self.assertTrue(all(p["category"] != "Electrical Business" for p in prov_all["providers"]))
+
+        # 2. Partner GST onboarding (reject invalid GST, accept valid GST)
+        status, _ = client.request(
+            "POST",
+            "/api/connect/register-partner",
+            {
+                "name": "Bad GST Partner",
+                "category": "Shipping Line",
+                "location": "JNPT",
+                "service": "Feeder boxes",
+                "gst_number": "INVALID123",
+            },
+        )
+        self.assertEqual(status, 400)
+
+        status, reg_res = client.request(
+            "POST",
+            "/api/connect/register-partner",
+            {
+                "name": "West Coast Feeder Line",
+                "category": "Shipping Line",
+                "location": "JNPT, Navi Mumbai",
+                "service": "Weekly container feeder to Mundra",
+                "gst_number": "27AAACW1122E1Z5",
+                "iec_licence": "IEC-0399001122",
+                "ports": "JNPT, Mundra",
+                "lanes": "JNPT → Mundra",
+                "price": "₹58,000 / 20ft",
+            },
+        )
+        self.assertEqual(status, 201)
+        new_partner_id = reg_res["provider"]["id"]
+        self.assertEqual(reg_res["provider"]["badge_level"], "Basic KYC")
+
+        # 3. Structured rate card added & exposed on profile
+        status, rc_res = client.request(
+            "POST",
+            "/api/connect/rate-cards",
+            {
+                "partner_id": new_partner_id,
+                "lane_from": "JNPT",
+                "lane_to": "Mundra",
+                "amount": 58000,
+                "unit": "per 20ft container",
+                "transit_days": 2,
+            },
+        )
+        self.assertEqual(status, 201)
+        status, prof_res = client.request("GET", f"/api/providers/{new_partner_id}")
+        self.assertEqual(status, 200)
+        self.assertTrue(any(rc["lane_to"] == "Mundra" for rc in prof_res["rateCards"]))
+
+        # 4. Direct messaging on connection + RBAC check
+        status, conns = client.request("GET", "/api/connect/connections")
+        self.assertEqual(status, 200)
+        if not conns["connections"]:
+            _, c_res = client.request(
+                "POST",
+                "/api/connect/connections",
+                {"provider_id": new_partner_id, "connection_type": "Partner Inquiry", "message": "Hello"},
+            )
+            conn_id = c_res["connection"]["id"]
+        else:
+            conn_id = conns["connections"][0]["id"]
+
+        status, msg_res = client.request(
+            "POST",
+            f"/api/connect/connections/{conn_id}/messages",
+            {"body": "Slot confirmed for Container Stuffing", "sender_role": "Business Owner"},
+        )
+        self.assertEqual(status, 201)
+        status, msgs_get = client.request("GET", f"/api/connect/connections/{conn_id}/messages")
+        self.assertEqual(status, 200)
+        self.assertTrue(any("Slot confirmed" in m["body"] for m in msgs_get["messages"]))
+
+        other_user = _TestClient()
+        other_user.request("POST", "/api/auth/login", {"email": "partner@sahyadrifarms.in", "password": "Sahyadri@123"})
+        status, _ = other_user.request("GET", f"/api/connect/connections/{conn_id}/messages")
+        self.assertEqual(status, 403)
+
+        # 5. Projects, milestones & expenses
+        status, proj_res = client.request(
+            "POST",
+            "/api/connect/projects",
+            {
+                "title": "Nashik Export Chain",
+                "origin": "Nashik",
+                "destination": "JNPT",
+                "cargo_type": "Cold Chain",
+                "budget_inr": 85000,
+                "deadline": "2026-12-28",
+            },
+        )
+        self.assertEqual(status, 201)
+        proj = proj_res["project"]
+        ms_id = proj["milestones"][0]["id"]
+
+        status, ms_upd = client.request("PATCH", f"/api/connect/milestones/{ms_id}", {"status": "Completed"})
+        self.assertEqual(status, 200)
+        self.assertEqual(ms_upd["milestone"]["status"], "Completed")
+
+        status, exp_res = client.request(
+            "POST",
+            f"/api/connect/projects/{proj['id']}/expenses",
+            {"category": "Customs", "description": "ICEGATE Filing Fee", "amount_inr": 4200},
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(exp_res["expense"]["amount_inr"], 4200)
+
+        # 6. ERP-first Multi-RFQ -> Quote comparison -> Accept -> Auto-Booking + ERP landed cost
+        status, erp_res = client.request(
+            "POST",
+            "/api/erp/orders",
+            {
+                "customer_name": "Bajaj Export House",
+                "sku": "EXP-204",
+                "material_type": "Machinery",
+                "weight_tonnes": 5.0,
+                "pickup_address": "Pune",
+                "drop_address": "JNPT",
+            },
+        )
+        self.assertEqual(status, 201)
+        erp_id = erp_res["order"]["id"]
+
+        status, rfq_res = client.request(
+            "POST",
+            "/api/connect/rfqs",
+            {"erp_order_id": erp_id, "project_id": proj["id"], "target_date": "2026-12-24", "auto_invite": True},
+        )
+        self.assertEqual(status, 201)
+        rfq = rfq_res["rfq"]
+        self.assertGreaterEqual(len(rfq["quotes"]), 2)
+
+        status, extra_q = client.request(
+            "POST",
+            f"/api/connect/rfqs/{rfq['id']}/quote",
+            {"provider_id": new_partner_id, "quoted_amount": 9800, "transit_days": 1, "rate_breakdown": "Lowest & Fastest promo"},
+        )
+        self.assertEqual(status, 201)
+        quote_id = extra_q["quote"]["id"]
+
+        status, acc_res = client.request("POST", f"/api/connect/rfqs/quotes/{quote_id}/accept", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(acc_res["rfq"]["status"], "Booked")
+        self.assertEqual(acc_res["shipment"]["status"], "Confirmed")
+        self.assertEqual(acc_res["erpOrder"]["landed_cost"], 9800)
+
+        # 7. Analytics & notifications
+        status, ana_res = client.request("GET", "/api/connect/analytics")
+        self.assertEqual(status, 200)
+        self.assertGreaterEqual(ana_res["kpis"]["ongoing_projects"], 1)
+        self.assertGreaterEqual(len(ana_res["role_matrix"]), 8)
+        self.assertGreaterEqual(len(ana_res["notifications"]), 1)
+        notif_id = ana_res["notifications"][0]["id"]
+        status, read_res = client.request("POST", f"/api/connect/notifications/{notif_id}/read", {})
+        self.assertEqual(status, 200)
+        self.assertTrue(read_res["read"])
+
+    def test_14_routerescue_impact_recommendations_assignment_tracking_and_analytics(self) -> None:
+        client = _TestClient()
+        status, _ = client.request(
+            "POST",
+            "/api/auth/login",
+            {"email": "demo@relay360.in", "password": "Relay360@123"},
+        )
+        self.assertEqual(status, 200)
+
+        # 1. Create an active shipment on Pune -> JNPT
+        status, ship_res = client.request(
+            "POST",
+            "/api/shipments",
+            {
+                "route": "Pune → JNPT",
+                "partner_name": "Sahyadri Fleet Operators",
+                "goods_type": "Automotive Parts",
+                "distance_km": 145,
+                "status": "In Transit",
+            },
+        )
+        self.assertEqual(status, 201)
+        sid = ship_res["shipment"]["id"]
+
+        # 2. Report Critical disruption linked to shipment (auto route + impact + recommendations)
+        status, rep_res = client.request(
+            "POST",
+            "/api/disruptions",
+            {
+                "shipment_id": sid,
+                "location_point": "Panvel",
+                "severity": "Critical",
+                "issue": "Expressway landslide bottleneck near Khalapur-Panvel",
+            },
+        )
+        self.assertEqual(status, 201)
+        inc = rep_res["disruption"]
+        did = inc["id"]
+        self.assertEqual(inc["status"], "Reported")
+        self.assertEqual(inc["route"], "Pune → JNPT")
+        self.assertEqual(inc["location_point"], "Panvel")
+        self.assertGreaterEqual(inc["impacted_delivery_count"], 1)
+        self.assertTrue(any(imp["id"] == sid for imp in inc["impacted_shipments"]))
+        self.assertGreaterEqual(len(inc["recommendations"]), 1)
+        self.assertIn("map_points", inc)
+
+        # 3. Verify recommendations endpoint & confirm rescue assignment
+        status, rec_res = client.request("GET", f"/api/disruptions/{did}/recommendations")
+        self.assertEqual(status, 200)
+        top_carrier = rec_res["recommendations"][0]
+        self.assertIn("route_score", top_carrier)
+        self.assertIn("capacity_tonnes", top_carrier)
+
+        status, assign_res = client.request(
+            "POST",
+            f"/api/disruptions/{did}/assign",
+            {
+                "carrier_id": top_carrier["carrier_id"],
+                "carrier_name": top_carrier["carrier_name"],
+                "vehicle_code": top_carrier["vehicle_code"],
+                "notes": "Dispatched bypass shuttle via NH-48",
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(assign_res["disruption"]["status"], "Rescue Assigned")
+        self.assertEqual(assign_res["disruption"]["assigned_carrier_name"], top_carrier["carrier_name"])
+
+        # 4. RBAC check: unrelated business user cannot assign or update
+        other = _TestClient()
+        other.request("POST", "/api/auth/login", {"email": "partner@sahyadrifarms.in", "password": "Sahyadri@123"})
+        status, _ = other.request("POST", f"/api/disruptions/{did}/assign", {"carrier_name": "Unauthorized"})
+        self.assertEqual(status, 403)
+        status, _ = other.request("PATCH", f"/api/disruptions/{did}", {"status": "Resolved"})
+        self.assertEqual(status, 403)
+
+        # 5. Live workflow progression -> In Transit -> Resolved
+        status, st1 = client.request("PATCH", f"/api/disruptions/{did}", {"status": "In Transit"})
+        self.assertEqual(status, 200)
+        self.assertEqual(st1["disruption"]["status"], "In Transit")
+
+        status, st2 = client.request(
+            "PATCH",
+            f"/api/disruptions/{did}",
+            {"status": "Resolved", "resolution_notes": "Cargo handed over and reached JNPT gate."},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(st2["disruption"]["status"], "Resolved")
+        self.assertIsNotNone(st2["disruption"]["resolved_at"])
+        self.assertGreaterEqual(len(st2["disruption"]["events"]), 4)
+
+        # Linked shipment restored from Disrupted -> In Transit
+        status, ships_after = client.request("GET", "/api/shipments")
+        self.assertEqual(status, 200)
+        linked_ship = next(s for s in ships_after["shipments"] if s["id"] == sid)
+        self.assertEqual(linked_ship["status"], "In Transit")
+
+        # 6. Analytics, filters, map hubs, and notifications
+        status, list_res = client.request("GET", "/api/disruptions?severity=Critical&search=Panvel")
+        self.assertEqual(status, 200)
+        self.assertTrue(any(d["id"] == did for d in list_res["disruptions"]))
+        self.assertGreaterEqual(list_res["analytics"]["resolved_incidents"], 1)
+        self.assertIn("avg_resolution_display", list_res["analytics"])
+        self.assertIn("Pune", list_res["hub_coordinates"])
+        self.assertGreaterEqual(len(list_res["notifications"]), 1)
+
+        notif_id = list_res["notifications"][0]["id"]
+        status, n_read = client.request("POST", f"/api/disruptions/notifications/{notif_id}/read", {})
+        self.assertEqual(status, 200)
+        self.assertTrue(n_read["read"])
+
+        status, n_all = client.request("POST", "/api/disruptions/notifications/read-all", {})
+        self.assertEqual(status, 200)
+        self.assertTrue(n_all["readAll"])
+
+    def test_15_complaints_dispute_lifecycle_evidence_escalation_and_filters(self) -> None:
+        import base64
+
+        client = _TestClient()
+        status, _ = client.request(
+            "POST",
+            "/api/auth/login",
+            {"email": "demo@relay360.in", "password": "Relay360@123"},
+        )
+        self.assertEqual(status, 200)
+
+        # 1. Fetch initial seeded complaints & summary stats
+        status, init_res = client.request("GET", "/api/complaints")
+        self.assertEqual(status, 200)
+        self.assertGreaterEqual(init_res["stats"]["total"], 3)
+        initial_total = init_res["stats"]["total"]
+        initial_resolved = init_res["stats"]["resolved"]
+        ship_id = init_res["shipments"][0]["id"]
+
+        # 2. Raise a complaint with initial supporting invoice attachment
+        invoice_b64 = base64.b64encode(b"GST-INVOICE-8841\nAmount: 18500\n").decode("ascii")
+        status, create_res = client.request(
+            "POST",
+            "/api/complaints",
+            {
+                "category": "Customs & Clearance Issues",
+                "shipment_id": ship_id,
+                "against_party": "Customs",
+                "against_name": "JNPT EDI Gate 3",
+                "title": "Shipping bill container seal hold",
+                "description": "Container held 14 hours due to mis-scanned seal manifest at gate.",
+                "priority": "Medium",
+                "file_name": "seal-invoice.txt",
+                "mime_type": "text/plain",
+                "content_base64": invoice_b64,
+            },
+        )
+        self.assertEqual(status, 201)
+        comp = create_res["complaint"]
+        cid = comp["id"]
+        code = comp["complaint_code"]
+        self.assertTrue(code.startswith("CMP-"))
+        self.assertEqual(comp["status"], "Submitted")
+        self.assertEqual(len(create_res["evidence"]), 1)
+        ev_id = create_res["evidence"][0]["id"]
+
+        # 3. Verify evidence download & filter/search
+        raw_status, raw_body = client.request("GET", f"/api/complaints/{cid}/evidence/{ev_id}/download")
+        self.assertEqual(raw_status, 200)
+        self.assertIn("GST-INVOICE-8841", raw_body)
+
+        today_str = comp["created_at"][:10]
+        status, filt_res = client.request(
+            "GET",
+            f"/api/complaints?search={code}&category=Customs%20%26%20Clearance%20Issues&status=Submitted&priority=Medium&date={today_str}",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(filt_res["stats"]["total"], initial_total + 1)
+        self.assertEqual(len(filt_res["complaints"]), 1)
+
+        # 4. Communication, additional evidence upload & escalation
+        status, msg_res = client.request(
+            "POST",
+            f"/api/complaints/{cid}/messages",
+            {"body": "Submitted corrected gate seal log.", "sender_role": "Shipper / Complainant"},
+        )
+        self.assertEqual(status, 201)
+        self.assertTrue(any("corrected gate seal log" in t["body"] for t in msg_res["timeline"]))
+
+        extra_b64 = base64.b64encode(b"GATE-PHOTO-PROOF").decode("ascii")
+        status, ev_res = client.request(
+            "POST",
+            f"/api/complaints/{cid}/evidence",
+            {
+                "doc_label": "Gate Seal Photo",
+                "file_name": "gate-seal.txt",
+                "mime_type": "text/plain",
+                "content_base64": extra_b64,
+            },
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(len(ev_res["evidence"]), 2)
+
+        status, esc_res = client.request(
+            "POST",
+            f"/api/complaints/{cid}/escalate",
+            {"reason": "No clearance update after 12 hours"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(esc_res["complaint"]["is_escalated"], 1)
+        self.assertEqual(esc_res["complaint"]["priority"], "High")
+
+        # 5. RBAC: business user cannot patch status; unrelated user cannot read complaint
+        status, _ = client.request("PATCH", f"/api/complaints/{cid}", {"status": "Resolved"})
+        self.assertEqual(status, 403)
+
+        other = _TestClient()
+        other.request("POST", "/api/auth/login", {"email": "partner@sahyadrifarms.in", "password": "Sahyadri@123"})
+        status, _ = other.request("GET", f"/api/complaints/{cid}")
+        self.assertEqual(status, 403)
+
+        # 6. Admin resolves complaint and stats update dynamically
+        admin = _TestClient()
+        admin.request("POST", "/api/auth/login", {"email": "admin@relay360.in", "password": "Admin360@123"})
+        status, adm_res = admin.request(
+            "PATCH",
+            f"/api/complaints/{cid}",
+            {
+                "status": "Resolved",
+                "assigned_to": "System Admin",
+                "resolution_summary": "Verified manifest and released container at JNPT gate.",
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(adm_res["complaint"]["status"], "Resolved")
+        self.assertIsNotNone(adm_res["complaint"]["resolved_at"])
+
+        status, after_res = client.request("GET", "/api/complaints")
+        self.assertEqual(status, 200)
+        self.assertEqual(after_res["stats"]["resolved"], initial_resolved + 1)
+
+    def test_16_coco_unified_connections_coordination_conflicts_and_shared_activity(self) -> None:
+        client = _TestClient()
+        status, _ = client.request(
+            "POST",
+            "/api/auth/login",
+            {"email": "demo@relay360.in", "password": "Relay360@123"},
+        )
+        self.assertEqual(status, 200)
+
+        # 1. Partner discovery includes contact info for logistics partners
+        status, prov_res = client.request("GET", "/api/providers?logistics_only=1")
+        self.assertEqual(status, 200)
+        trans = next(p for p in prov_res["providers"] if p["category"] == "Transporter")
+        self.assertTrue(bool(trans.get("contact_email")))
+        self.assertTrue(bool(trans.get("contact_phone")))
+
+        # 2. Connection Accept / Reject alias lifecycle
+        other_prov = next(p for p in prov_res["providers"] if p["id"] != trans["id"] and not p.get("connection_status"))
+        status, c_res = client.request(
+            "POST",
+            "/api/connect/connections",
+            {"provider_id": other_prov["id"], "connection_type": "Shipment Tie-up", "message": "Coordinate docks"},
+        )
+        self.assertEqual(status, 201)
+        conn_id = c_res["connection"]["id"]
+
+        admin = _TestClient()
+        admin.request("POST", "/api/auth/login", {"email": "admin@relay360.in", "password": "Admin360@123"})
+        status, acc_res = admin.request("PATCH", f"/api/connect/connections/{conn_id}", {"status": "Accepted"})
+        self.assertEqual(status, 200)
+        self.assertEqual(acc_res["connection"]["status"], "Connected")
+
+        # 3. Schedule coordination task & trigger warehouse slot conflict detection
+        status, t1_res = client.request(
+            "POST",
+            "/api/coco/coordination",
+            {
+                "title": "Chakan Assembly Pickup",
+                "task_type": "Pickup Schedule",
+                "partner_id": other_prov["id"],
+                "assigned_to": "Aarav Mehta",
+                "location": "Chakan",
+                "warehouse_name": "Chakan Hub",
+                "warehouse_slot": "Dock-C09",
+                "transporter_schedule": "MH-12-CH-2211",
+                "pickup_time": "2027-01-10T09:00",
+                "delivery_time": "2027-01-10T13:00",
+                "handover_notes": "Gate seal check",
+            },
+        )
+        self.assertEqual(status, 201)
+        t1 = t1_res["task"]
+        self.assertEqual(t1["conflict_flag"], 0)
+
+        status, t2_res = client.request(
+            "POST",
+            "/api/coco/coordination",
+            {
+                "title": "Overlapping Dock-C09 Cross-Dock",
+                "task_type": "Warehouse Slot",
+                "partner_id": other_prov["id"],
+                "assigned_to": "Priya Deshmukh",
+                "location": "Chakan",
+                "warehouse_name": "Chakan Hub",
+                "warehouse_slot": "Dock-C09",
+                "pickup_time": "2027-01-10T10:30",
+                "delivery_time": "2027-01-10T14:30",
+            },
+        )
+        self.assertEqual(status, 201)
+        t2 = t2_res["task"]
+        self.assertEqual(t2["conflict_flag"], 1)
+        self.assertIn("Dock-C09", t2["conflict_reason"])
+
+        # 4. Update task approval, handover & completion (clearing conflict), plus RBAC guard
+        other_user = _TestClient()
+        other_user.request("POST", "/api/auth/login", {"email": "partner@sahyadrifarms.in", "password": "Sahyadri@123"})
+        status, _ = other_user.request("PATCH", f"/api/coco/coordination/{t2['id']}", {"status": "Completed"})
+        self.assertEqual(status, 403)
+
+        status, upd_res = client.request(
+            "PATCH",
+            f"/api/coco/coordination/{t2['id']}",
+            {
+                "status": "Handed Over",
+                "approval_status": "Approved",
+                "handover_notes": "Shifted to Dock-C10 and handed over cleanly.",
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(upd_res["task"]["status"], "Handed Over")
+        self.assertEqual(upd_res["task"]["approval_status"], "Approved")
+        self.assertEqual(upd_res["task"]["conflict_flag"], 0)
+
+        # 5. Shared Activity Dashboard & notifications
+        status, act_res = client.request("GET", "/api/coco/activity")
+        self.assertEqual(status, 200)
+        self.assertGreaterEqual(act_res["stats"]["active_partnerships"], 1)
+        self.assertGreaterEqual(act_res["stats"]["ongoing_tasks"], 1)
+        self.assertGreaterEqual(len(act_res["notifications"]), 1)
+
+        nid = act_res["notifications"][0]["id"]
+        status, nr = client.request("POST", f"/api/coco/notifications/{nid}/read", {})
+        self.assertEqual(status, 200)
+        self.assertTrue(nr["read"])
+
+        status, na = client.request("POST", "/api/coco/notifications/read-all", {})
+        self.assertEqual(status, 200)
+        self.assertTrue(na["readAll"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -3,12 +3,12 @@
 const PAGE_META = {
     dashboard: { title: "Dashboard Overview", eyebrow: "Operations Deck" },
     routeplanner: { title: "Smart Route Planner", eyebrow: "Route Optimization & Live Map" },
-    connect: { title: "Service Provider Hub", eyebrow: "Partner Directory" },
+    coco: { title: "CO&CO Collaboration Hub", eyebrow: "Connect & Coordinate" },
     loadloop: { title: "LOOP LOAD Chaining", eyebrow: "Return-Load Loops" },
-    coordinate: { title: "Shipment Coordination", eyebrow: "Execution, Quotes & Space Sharing" },
     routerescue: { title: "Disruption Management", eyebrow: "ROUTERESCUE Triage" },
     telemetry: { title: "Weather & Vehicle Telemetry", eyebrow: "Live IoT Sensors" },
     insights: { title: "Business Insights", eyebrow: "Freight Analytics" },
+    complaints: { title: "Complaints & Dispute Management", eyebrow: "LoadLoop Resolution Desk" },
 };
 
 let currentUser = null;
@@ -27,10 +27,20 @@ let connectActiveTab = "directory";
 let connectAllProviders = [];
 let connectVisibleLimit = 24;
 let connectActiveProfileId = null;
+let connectActiveChatConnId = null;
+let connectProjectsCache = [];
+let connectErpOrdersCache = [];
 let activeLegModalId = null;
 let currentAnchorShipmentId = null;
 let currentLoopId = null;
 let currentCancelledLegId = null;
+let tlLang = "en";
+let tlRouteMode = "intracity";
+let tlStops = [];
+let tlLeafletMap = null;
+let tlLayerGroup = null;
+let tlLastNearbyData = null;
+let tlErpData = null;
 
 function escapeHtml(value) {
     return String(value ?? "")
@@ -54,6 +64,9 @@ function getInitials(name) {
 function statusBadgeClass(status) {
     switch (status) {
         case "Delivered":
+        case "Handed Over":
+        case "Completed":
+        case "Approved":
         case "Accepted":
         case "Resolved":
         case "Optimal":
@@ -65,6 +78,9 @@ function statusBadgeClass(status) {
         case "Verified":
             return "badge-green";
         case "In Transit":
+        case "In Progress":
+        case "Rescue Assigned":
+        case "Scheduled":
         case "Quoted":
         case "Light Rain":
         case "Partly Cloudy":
@@ -77,6 +93,11 @@ function statusBadgeClass(status) {
         case "Processing":
         case "Pending":
         case "Pending Review":
+        case "Submitted":
+        case "Awaiting Response":
+        case "Handover Pending":
+        case "Reported":
+        case "Under Review":
         case "Medium":
         case "Attention Needed":
         case "Gusty Winds":
@@ -89,6 +110,7 @@ function statusBadgeClass(status) {
         case "Cancelled":
         case "Declined":
         case "Rejected":
+        case "Blocked":
         case "Flagged":
         case "High":
         case "Critical":
@@ -290,8 +312,7 @@ function onAuthenticated(user) {
     roleEl.textContent = user.role;
     roleEl.classList.toggle("is-admin", user.role === "admin");
 
-    document.getElementById("welcomeHeading").textContent =
-        "Welcome back, " + user.name;
+    document.getElementById("welcomeHeading").textContent = formatWelcomeHeading(user.name, siteLang);
 
     document
         .getElementById("adminAddProviderCard")
@@ -306,35 +327,53 @@ function onAuthenticated(user) {
 }
 
 async function initAuth() {
+    initSiteLocalization();
     try {
         const data = await apiRequest("/api/auth/me", { skipAuthRedirect: true });
         onAuthenticated(data.user);
     } catch (_) {
         handleSessionExpired();
     }
+    applySiteLanguage(siteLang);
 }
 
 /* ---------- Navigation ---------- */
 
 function navigateToPage(page) {
-    const btn = document.querySelector(`.nav-btn[data-page="${page}"]`);
-    showPage(page, btn);
+    let target = page;
+    let initialTab = null;
+    if (page === "connect") target = "coco";
+    if (page === "coordinate") {
+        target = "coco";
+        initialTab = "coordination";
+    }
+    const btn = document.querySelector(`.nav-btn[data-page="${target}"]`);
+    showPage(target, btn);
+    if (initialTab) {
+        const tabBtn = document.querySelector(`.connect-tab[data-connect-tab="${initialTab}"]`);
+        switchConnectTab(initialTab, tabBtn);
+    }
+}
+
+function openCocoCoordination() {
+    navigateToPage("coordinate");
 }
 
 function showPage(page, button) {
     const pages = [
         "dashboard",
         "routeplanner",
-        "connect",
+        "coco",
         "loadloop",
-        "coordinate",
         "routerescue",
         "telemetry",
         "insights",
+        "complaints",
     ];
 
     pages.forEach((name) => {
-        document.getElementById(name).classList.add("hidden");
+        const el = document.getElementById(name);
+        if (el) el.classList.add("hidden");
     });
 
     document.getElementById(page).classList.remove("hidden");
@@ -352,6 +391,7 @@ function showPage(page, button) {
     const meta = PAGE_META[page] || { title: "RELAY360", eyebrow: "Workspace" };
     document.getElementById("page-title").textContent = meta.title;
     document.getElementById("page-eyebrow").textContent = meta.eyebrow;
+    applySiteLanguage(siteLang);
 
     closeMobileSidebar();
 
@@ -361,15 +401,12 @@ function showPage(page, button) {
 
     if (page === "dashboard") loadDashboard();
     if (page === "routeplanner") initRoutePlanner();
-    if (page === "connect") initConnectHub();
+    if (page === "coco") initConnectHub();
     if (page === "loadloop") loadLoopWorkspace();
-    if (page === "coordinate") {
-        loadCoordinateData();
-        loadCargo();
-    }
     if (page === "routerescue") loadDisruptions();
     if (page === "telemetry") loadTelemetry();
     if (page === "insights") loadInsights();
+    if (page === "complaints") loadComplaints();
 }
 
 /* ---------- Overview Dashboard ---------- */
@@ -554,38 +591,83 @@ async function initConnectHub() {
         loadConnectTabCounts(),
     ]);
     if (connectActiveTab === "connections") loadConnectConnections();
+    if (connectActiveTab === "coordination") {
+        loadCocoCoordination();
+        loadCoordinateData();
+        loadCargo();
+    }
     if (connectActiveTab === "quotes") loadConnectQuotesTab();
+    if (connectActiveTab === "projects") loadConnectProjects();
     if (connectActiveTab === "tracking") loadConnectTrackingTab();
     if (connectActiveTab === "documents") loadConnectDocumentsTab();
+    if (connectActiveTab === "analytics") {
+        loadCocoActivity();
+        loadConnectAnalytics();
+    }
 }
 
 function switchConnectTab(tab, btn) {
     connectActiveTab = tab;
-    document.querySelectorAll(".connect-tab").forEach((el) => el.classList.remove("active"));
+    document.querySelectorAll("#coco .connect-tab").forEach((el) => el.classList.remove("active"));
     if (btn) btn.classList.add("active");
 
-    ["directory", "connections", "quotes", "tracking", "documents"].forEach((name) => {
+    ["directory", "connections", "quotes", "projects", "tracking", "documents", "analytics"].forEach((name) => {
         const panel = document.getElementById("connectTab-" + name);
         if (panel) panel.classList.toggle("hidden", name !== tab);
     });
+    const coordPanel = document.getElementById("cocoTab-coordination");
+    if (coordPanel) coordPanel.classList.toggle("hidden", tab !== "coordination");
 
     if (tab === "directory") filterProviders();
     if (tab === "connections") loadConnectConnections();
+    if (tab === "coordination") {
+        loadCocoCoordination();
+        loadCoordinateData();
+        loadCargo();
+    }
     if (tab === "quotes") loadConnectQuotesTab();
+    if (tab === "projects") loadConnectProjects();
     if (tab === "tracking") loadConnectTrackingTab();
     if (tab === "documents") loadConnectDocumentsTab();
+    if (tab === "analytics") {
+        loadCocoActivity();
+        loadConnectAnalytics();
+    }
 }
 
 async function loadConnectTabCounts() {
     try {
-        const [connData, quoteData, docData] = await Promise.all([
+        const [connData, quoteData, docData, projData, rfqData, analyticsData, cocoAct] = await Promise.all([
             apiRequest("/api/connect/connections"),
             apiRequest("/api/quotations"),
             apiRequest("/api/connect/documents"),
+            apiRequest("/api/connect/projects"),
+            apiRequest("/api/connect/rfqs"),
+            apiRequest("/api/connect/analytics"),
+            apiRequest("/api/coco/activity"),
         ]);
         document.getElementById("connectTabCountConn").textContent = (connData.connections || []).length;
-        document.getElementById("connectTabCountQuotes").textContent = (quoteData.quotations || []).length;
+        document.getElementById("connectTabCountQuotes").textContent =
+            (quoteData.quotations || []).length + (rfqData.rfqs || []).length;
         document.getElementById("connectTabCountDocs").textContent = (docData.documents || []).length;
+        const projEl = document.getElementById("connectTabCountProjects");
+        if (projEl) projEl.textContent = (projData.projects || []).length;
+        const alertEl = document.getElementById("connectTabCountAlerts");
+        if (alertEl) alertEl.textContent = cocoAct.unread_notifications ?? (analyticsData.unread_notifications || 0);
+
+        const cStats = cocoAct.stats || {};
+        const coordEl = document.getElementById("cocoTabCountCoord");
+        if (coordEl) coordEl.textContent = cStats.ongoing_tasks ?? 0;
+        const mConns = document.getElementById("cocoMastConns");
+        if (mConns) mConns.textContent = cStats.active_partnerships ?? 0;
+        const mTasks = document.getElementById("cocoMastTasks");
+        if (mTasks) mTasks.textContent = cStats.ongoing_tasks ?? 0;
+        const mConf = document.getElementById("cocoMastConflicts");
+        if (mConf) mConf.textContent = cStats.conflicts_count ?? 0;
+
+        connectProjectsCache = projData.projects || [];
+        connectErpOrdersCache = analyticsData.erp_orders || [];
+        populateMultiRfqSelectors();
     } catch (_) {
         // Non-fatal
     }
@@ -593,7 +675,7 @@ async function loadConnectTabCounts() {
 
 function selectProviderCategory(category, pillBtn) {
     document.getElementById("providerCategory").value = category;
-    document.querySelectorAll("#connect .filter-pill").forEach((btn) => {
+    document.querySelectorAll("#coco .filter-pill").forEach((btn) => {
         btn.classList.remove("active");
     });
     if (pillBtn) {
@@ -609,9 +691,12 @@ function resetConnectFilters() {
     document.getElementById("providerFilterRate").value = "all";
     document.getElementById("providerFilterRating").value = "all";
     document.getElementById("providerFilterVerification").value = "all";
+    if (document.getElementById("providerFilterBadge")) document.getElementById("providerFilterBadge").value = "all";
+    if (document.getElementById("providerFilterPort")) document.getElementById("providerFilterPort").value = "";
+    if (document.getElementById("providerLogisticsOnly")) document.getElementById("providerLogisticsOnly").checked = false;
     document.getElementById("providerFilterSource").value = "";
     document.getElementById("providerSort").value = "id_asc";
-    const allPill = document.querySelector('#connect .filter-pill[data-category="all"]');
+    const allPill = document.querySelector('#coco .filter-pill[data-category="all"]');
     selectProviderCategory("all", allPill);
 }
 
@@ -622,6 +707,9 @@ async function filterProviders() {
     const has_rate = document.getElementById("providerFilterRate")?.value || "all";
     const ratingVal = document.getElementById("providerFilterRating")?.value || "all";
     const verification = document.getElementById("providerFilterVerification")?.value || "all";
+    const badge = document.getElementById("providerFilterBadge")?.value || "all";
+    const port = (document.getElementById("providerFilterPort")?.value || "").trim();
+    const logistics_only = document.getElementById("providerLogisticsOnly")?.checked ? "1" : "0";
     const source = document.getElementById("providerFilterSource")?.value || "";
     const sort = document.getElementById("providerSort")?.value || "id_asc";
 
@@ -631,6 +719,9 @@ async function filterProviders() {
         location,
         has_rate,
         verification,
+        badge,
+        port,
+        logistics_only,
         source,
         sort,
     });
@@ -741,6 +832,9 @@ function displayProviders(list) {
                             <strong>${escapeHtml(provider.location)}</strong>
                             ${provider.business_subtype ? ` · ${escapeHtml(provider.business_subtype)}` : ""}
                             <br>${escapeHtml(provider.service)}
+                            ${provider.ports ? `<br><span style="font-size:11.5px; color:var(--text-muted);">Ports: ${escapeHtml(provider.ports)}</span>` : ""}
+                            ${provider.capacity_note ? `<br><span style="font-size:11.5px; color:var(--accent-teal);">Capacity: ${escapeHtml(provider.capacity_note)}</span>` : ""}
+                            ${provider.contact_phone || provider.contact_email ? `<br><span style="font-size:11px; color:var(--text-muted);">Contact: ${escapeHtml(provider.contact_phone || "")} ${provider.contact_email ? "· " + escapeHtml(provider.contact_email) : ""}</span>` : ""}
                         </p>
                         ${provider.source_name ? `<div class="provider-source-line">Source: ${escapeHtml(provider.source_name)}</div>` : ""}
                     </div>
@@ -787,6 +881,7 @@ function renderProviderProfileModal(data) {
     const connection = data.connection;
     const quotes = data.quotations || [];
     const docs = data.documents || [];
+    const rateCards = data.rateCards || [];
     const isAdmin = currentUser && currentUser.role === "admin";
 
     document.getElementById("profileModalName").textContent = p.name;
@@ -851,19 +946,48 @@ function renderProviderProfileModal(data) {
         `
         : "";
 
+    const rateCardsHtml = rateCards.length
+        ? `<div class="rp-table-wrap"><table class="rp-table"><thead><tr><th>Lane</th><th>Rate</th><th>Transit</th><th>Valid Till</th></tr></thead><tbody>${rateCards
+              .map(
+                  (rc) =>
+                      `<tr><td><strong>${escapeHtml(rc.lane_from)} → ${escapeHtml(rc.lane_to)}</strong></td><td class="mono">${formatINR(rc.amount)} ${escapeHtml(rc.unit)}</td><td class="mono">${escapeHtml(rc.transit_days)}d</td><td>${escapeHtml(rc.valid_till)}</td></tr>`
+              )
+              .join("")}</tbody></table></div>`
+        : `<p class="provider-meta">No lane rate cards published yet.</p>`;
+
+    const canAddRateCard = currentUser && (currentUser.role === "admin" || currentUser.role === "operator" || p.created_by === currentUser.id);
+    const addRateCardHtml = canAddRateCard
+        ? `<form class="grid-form" style="margin-top:10px;" onsubmit="submitProviderRateCard(event, ${p.id})">
+                <div class="field-group"><label for="rcFrom">From Hub</label><input type="text" id="rcFrom" placeholder="Pune" required></div>
+                <div class="field-group"><label for="rcTo">To Hub</label><input type="text" id="rcTo" placeholder="JNPT" required></div>
+                <div class="field-group"><label for="rcAmt">Amount (₹)</label><input type="number" id="rcAmt" min="100" value="14500" required></div>
+                <div class="field-group"><label for="rcUnit">Unit</label><input type="text" id="rcUnit" value="per trip" required></div>
+                <div class="field-group"><label for="rcDays">Transit Days</label><input type="number" id="rcDays" min="1" value="1" required></div>
+                <div class="field-group" style="justify-content:flex-end;"><button type="submit" class="btn btn-secondary btn-sm">+ Publish Rate Card</button></div>
+            </form>`
+        : "";
+
     document.getElementById("profileModalBody").innerHTML = `
         <div class="profile-section-box">
-            <h4>Directory Record &amp; Listed Terms</h4>
+            <h4>Directory Record, Compliance &amp; Capabilities</h4>
             <div class="profile-kv-grid">
                 <div><span>Base / Area</span><strong>${escapeHtml(p.location)}</strong></div>
                 <div><span>Listed Rate / Price</span><strong>${escapeHtml(p.price)}</strong></div>
                 <div><span>Products / Services</span><strong>${escapeHtml(p.service)}</strong></div>
                 <div><span>Source</span><strong>${escapeHtml(p.source_name || "Internal Directory")}</strong></div>
-                <div><span>Directory Rating</span><strong>${p.external_rating !== null && p.external_rating !== undefined ? "★ " + escapeHtml(Number(p.external_rating).toFixed(1)) + " (" + escapeHtml(p.rating_source) + ")" : "Not listed"}</strong></div>
-                <div><span>Verification</span><strong>${escapeHtml(p.verification_status || "Unverified")}</strong></div>
+                <div><span>GSTIN / Badge</span><strong>${escapeHtml(p.gst_number || "Not filed")} (${escapeHtml(p.badge_level || p.verification_status || "Unverified")})</strong></div>
+                <div><span>IEC / CHA / Licence</span><strong>${escapeHtml(p.iec_licence || "—")}</strong></div>
+                <div><span>Ports / Lanes</span><strong>${escapeHtml(p.ports || "—")} · ${escapeHtml(p.lanes || "")}</strong></div>
+                <div><span>Capacity / Availability</span><strong>${escapeHtml(p.availability_status || "Available")}${p.capacity_note ? " · " + escapeHtml(p.capacity_note) : ""}</strong></div>
             </div>
             ${p.source_notes ? `<p class="provider-source-line" style="margin-top:10px;"><strong>Source Note:</strong> ${escapeHtml(p.source_notes)}</p>` : ""}
             ${p.verification_notes ? `<p class="provider-source-line"><strong>Verification Note:</strong> ${escapeHtml(p.verification_notes)}</p>` : ""}
+        </div>
+
+        <div class="profile-section-box">
+            <h4>Structured Lane Rate Cards</h4>
+            ${rateCardsHtml}
+            ${addRateCardHtml}
         </div>
 
         ${adminVerifHtml}
@@ -991,8 +1115,8 @@ async function loadConnectConnections() {
             .map((c) => {
                 const adminBtns =
                     isAdmin && c.status === "Pending"
-                        ? `<button type="button" class="btn btn-primary btn-sm" onclick="updateConnectionStatus(${c.id}, 'Connected')">Approve (Connected)</button>
-                           <button type="button" class="btn btn-danger btn-sm" onclick="updateConnectionStatus(${c.id}, 'Declined')">Decline</button>`
+                        ? `<button type="button" class="btn btn-primary btn-sm" onclick="updateConnectionStatus(${c.id}, 'Accepted')">Accept</button>
+                           <button type="button" class="btn btn-danger btn-sm" onclick="updateConnectionStatus(${c.id}, 'Rejected')">Reject</button>`
                         : "";
                 const withdrawBtn =
                     c.status === "Pending"
@@ -1006,10 +1130,12 @@ async function loadConnectConnections() {
                         </div>
                         <p class="provider-meta">
                             ${escapeHtml(c.category)} · ${escapeHtml(c.location)} · Rate: <strong>${escapeHtml(c.price)}</strong> · Type: ${escapeHtml(c.connection_type)}
+                            ${c.contact_phone || c.contact_email ? `<br>Contact: ${escapeHtml(c.contact_phone || "")} ${c.contact_email ? "· " + escapeHtml(c.contact_email) : ""}` : ""}
                             ${c.requester_business ? ` · Requester: ${escapeHtml(c.requester_business)}` : ""}
                         </p>
                         ${c.message ? `<p style="font-size:13px; margin-bottom:8px;">${escapeHtml(c.message)}</p>` : ""}
                         <div class="item-actions">
+                            <button type="button" class="btn btn-primary btn-sm" onclick="openConnectionChat(${c.id}, '${escapeHtml(c.provider_name).replace(/'/g, "\\'")}')">Open Chat</button>
                             <button type="button" class="btn btn-secondary btn-sm" onclick="openProviderProfile(${c.provider_id})">View Profile</button>
                             ${adminBtns}
                             ${withdrawBtn}
@@ -1062,7 +1188,7 @@ async function populateConnectProviderSelects() {
 }
 
 async function loadConnectQuotesTab() {
-    await Promise.all([populateConnectProviderSelects(), loadConnectQuotes()]);
+    await Promise.all([populateConnectProviderSelects(), populateMultiRfqSelectors(), loadMultiRfqs(), loadConnectQuotes()]);
 }
 
 async function loadConnectQuotes() {
@@ -1550,6 +1676,964 @@ async function deleteProvider(providerId) {
     }
 }
 
+/* ---------- TRUCKLINK MSME (Live Map, Ethical Pricing, OTP/e-POD, ERP & Multi-Language) ---------- */
+
+const TL_I18N = {
+    en: {
+        heroTitle: "LOOP LOAD — Live Truck Map, Shared Loads & MSME ERP",
+        heroSub: "Book nearby trucks or share tonnage on the same route, chain return loads (Pune → JNPT → Bhiwandi → Pune), and manage GST billing & orders.",
+        ben1T: "Lower Cost via Load Sharing",
+        ben1S: "Share partial truck space & cut empty return legs.",
+        ben2T: "Pay Only for Your Tons",
+        ben2S: "Tonnage & material-based pricing, overload blocked.",
+        ben3T: "Ethical & Fair Guardrails",
+        ben3S: "No surge exploitation, route price cap & driver guarantee.",
+        ben4T: "Transport + Billing + ERP",
+        ben4S: "GST invoice, E-Way bill, LR/Bilty, UPI & orders in one place.",
+        bookTitle: "Cargo Details & Booking Mode",
+        trucksTitle: "Nearby Verified Trucks",
+    },
+    hi: {
+        heroTitle: "लूप लोड — लाइव ट्रक मैप, शेयर्ड लोड और MSME ERP",
+        heroSub: "नज़दीकी ट्रक बुक करें या एक ही रूट पर टन भार साझा करें, रिटर्न लोड जोड़ें और GST बिलिंग व ऑर्डर प्रबंधित करें।",
+        ben1T: "लोड शेयरिंग से कम लागत",
+        ben1S: "आंशिक ट्रक स्थान साझा करें और खाली वापसी कम करें।",
+        ben2T: "केवल अपने टन का भुगतान करें",
+        ben2S: "टन भार व सामग्री आधारित मूल्य, ओवरलोड ब्लॉक।",
+        ben3T: "पारदर्शी और नैतिक मूल्य",
+        ben3S: "कोई सर्ज वसूली नहीं, रूट प्राइस कैप और ड्राइवर गारंटी।",
+        ben4T: "परिवहन + बिलिंग + ERP",
+        ben4S: "GST चालान, ई-वे बिल, LR/बिल्टी, UPI और ऑर्डर एक स्थान पर।",
+        bookTitle: "माल विवरण और बुकिंग मोड",
+        trucksTitle: "नज़दीकी सत्यापित ट्रक",
+    },
+    mr: {
+        heroTitle: "लूप लोड — लाइव्ह ट्रक मॅप, शेअर्ड लोड आणि MSME ERP",
+        heroSub: "जवळचे ट्रक बुक करा किंवा एकाच मार्गावर टनभार शेअर करा, परतीचे लोड जोडा आणि GST बिलिंग व्यवस्थापित करा.",
+        ben1T: "लोड शेअरिंगमुळे कमी खर्च",
+        ben1S: "अर्धवट ट्रक जागा शेअर करा आणि रिकामे परतीचे फेरे टाळा.",
+        ben2T: "फक्त तुमच्या टनाचे पैसे द्या",
+        ben2S: "टनभार व मालाच्या प्रकारानुसार दर, ओव्हरलोडला मनाई.",
+        ben3T: "पारदर्शक व न्याय्य दर",
+        ben3S: "कोणताही सर्ज दर नाही, मार्ग दर मर्यादा आणि चालक हमी.",
+        ben4T: "वाहतूक + बिलिंग + ERP",
+        ben4S: "GST पावती, ई-वे बिल, LR/बिल्टी, UPI आणि ऑर्डर एकाच ठिकाणी.",
+        bookTitle: "मालाचा तपशील आणि बुकिंग प्रकार",
+        trucksTitle: "जवळचे सत्यापित ट्रक",
+    },
+};
+
+function setTruckLinkLang(lang, btn) {
+    tlLang = TL_I18N[lang] ? lang : "en";
+    document.querySelectorAll(".tl-lang-btn").forEach((b) => b.classList.remove("active"));
+    if (btn) btn.classList.add("active");
+    const t = TL_I18N[tlLang];
+    const setIf = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = val;
+    };
+    setIf("tlHeroTitle", t.heroTitle);
+    setIf("tlHeroSubtitle", t.heroSub);
+    setIf("tlBen1Title", t.ben1T);
+    setIf("tlBen1Sub", t.ben1S);
+    setIf("tlBen2Title", t.ben2T);
+    setIf("tlBen2Sub", t.ben2S);
+    setIf("tlBen3Title", t.ben3T);
+    setIf("tlBen3Sub", t.ben3S);
+    setIf("tlBen4Title", t.ben4T);
+    setIf("tlBen4Sub", t.ben4S);
+    setIf("tlBookFormTitle", t.bookTitle);
+    setIf("tlTrucksTitle", t.trucksTitle);
+}
+
+function switchLoopTab(tab, btn) {
+    document.querySelectorAll(".loop-tab-panel").forEach((p) => p.classList.add("hidden"));
+    document.getElementById("loopTab-" + tab).classList.remove("hidden");
+    document.querySelectorAll("[data-loop-tab]").forEach((b) => b.classList.remove("active"));
+    if (btn) btn.classList.add("active");
+
+    if (tab === "map") {
+        refreshTruckLinkMap();
+        loadTruckLinkBookings();
+        loadTruckLinkDisputes();
+        if (tlLeafletMap) {
+            setTimeout(() => tlLeafletMap.invalidateSize(), 60);
+        }
+    } else if (tab === "collab") {
+        loadCollabWorkspace();
+    } else if (tab === "chain") {
+        loadLoopChainOnly();
+    } else if (tab === "erp") {
+        loadErpWorkspace();
+    }
+}
+
+async function refreshAllLoopAndTruckLink() {
+    await Promise.all([
+        refreshTruckLinkMap(),
+        loadTruckLinkBookings(),
+        loadTruckLinkDisputes(),
+        loadCollabWorkspace(),
+        loadLoopChainOnly(),
+        loadErpWorkspace(),
+    ]);
+    showToast("Live TruckLink & Loop Load feed refreshed.");
+}
+
+function setTruckLinkRouteMode(mode) {
+    tlRouteMode = mode;
+    document.getElementById("tlModeIntraBtn").className =
+        mode === "intracity" ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm";
+    document.getElementById("tlModeInterBtn").className =
+        mode === "intercity" ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm";
+    if (mode === "intercity") {
+        document.getElementById("tlPickupAddress").value = "Wing-E1, E/1, Malad West, Mumbai";
+        document.getElementById("tlDropAddress").value = "MIDC Chakan Phase II, Pune";
+    } else {
+        document.getElementById("tlPickupAddress").value = "Wing-E1, E/1, Malad West, Mumbai";
+        document.getElementById("tlDropAddress").value = "Bhiwandi Logistics Park, Thane";
+    }
+    refreshTruckLinkMap();
+}
+
+function resetTruckLinkMap() {
+    tlStops = [];
+    renderTruckLinkStops();
+    setTruckLinkRouteMode("intracity");
+}
+
+function locateUserOnTruckLinkMap() {
+    const pickupEl = document.getElementById("tlPickupAddress");
+    if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+            (pos) => {
+                showToast(`Located near ${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`);
+                refreshTruckLinkMap();
+            },
+            () => {
+                pickupEl.value = "Wing-E1, E/1, Malad West, Mumbai";
+                showToast("Snapped to Malad West, Mumbai hub.");
+                refreshTruckLinkMap();
+            },
+            { timeout: 3000 }
+        );
+    } else {
+        pickupEl.value = "Wing-E1, E/1, Malad West, Mumbai";
+        refreshTruckLinkMap();
+    }
+}
+
+function addTruckLinkStop() {
+    const input = document.getElementById("tlNewStopInput");
+    const val = input.value.trim();
+    if (!val) return;
+    tlStops.push(val);
+    input.value = "";
+    renderTruckLinkStops();
+    refreshTruckLinkMap();
+}
+
+function removeTruckLinkStop(idx) {
+    tlStops.splice(idx, 1);
+    renderTruckLinkStops();
+    refreshTruckLinkMap();
+}
+
+function renderTruckLinkStops() {
+    const container = document.getElementById("tlStopsPills");
+    container.innerHTML = tlStops
+        .map(
+            (s, i) => `
+            <span class="badge badge-amber" style="gap:6px;">
+                Stop ${i + 1}: ${escapeHtml(s)}
+                <button type="button" onclick="removeTruckLinkStop(${i})" style="border:0;background:transparent;cursor:pointer;font-weight:700;">×</button>
+            </span>
+        `
+        )
+        .join("");
+}
+
+function getTruckLinkWeightTonnes() {
+    const val = Number(document.getElementById("tlWeightValue").value || 0);
+    const unit = document.getElementById("tlWeightUnit").value;
+    return unit === "kg" ? val / 1000.0 : val;
+}
+
+function onTruckLinkMaterialChange() {
+    const mat = document.getElementById("tlMaterialType").value;
+    document.getElementById("tlHazmatNotice").classList.toggle("hidden", mat !== "Chemicals");
+    refreshTruckLinkMap();
+}
+
+async function refreshTruckLinkMap() {
+    const weightTonnes = Math.max(0.1, getTruckLinkWeightTonnes() || 1.5);
+    const params = new URLSearchParams({
+        route_mode: tlRouteMode,
+        booking_mode: document.getElementById("tlBookingMode").value,
+        material_type: document.getElementById("tlMaterialType").value,
+        pickup: document.getElementById("tlPickupAddress").value.trim(),
+        drop: document.getElementById("tlDropAddress").value.trim(),
+        weight_tonnes: String(weightTonnes),
+        stops_count: String(tlStops.length),
+    });
+
+    try {
+        const data = await apiRequest("/api/trucklink/nearby?" + params.toString());
+        tlLastNearbyData = data;
+        document.getElementById("tlMapSummaryLabel").textContent =
+            `Route: ${data.distanceKm} km · ${data.trucks.length} Verified Trucks (${tlRouteMode === "intercity" ? "Mumbai → Pune" : "Malad West Cluster"})`;
+        renderTruckLinkMapCanvas(data);
+        renderTruckLinkTrucks(data);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+function _truckMarkerSvg(headingDeg, vehicleType) {
+    return `
+        <div style="transform:rotate(${Number(headingDeg || 0)}deg); width:32px; height:32px; display:grid; place-items:center;" title="${escapeHtml(vehicleType)}">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="#f59e0b" stroke="#111827" stroke-width="1.6">
+                <rect x="2" y="6" width="13" height="10" rx="2"></rect>
+                <path d="M15 9h4l3 3v4h-7V9z" fill="#fb923c"></path>
+                <circle cx="6.5" cy="17.5" r="2" fill="#111827"></circle>
+                <circle cx="17.5" cy="17.5" r="2" fill="#111827"></circle>
+            </svg>
+        </div>
+    `;
+}
+
+function renderTruckLinkMapCanvas(data) {
+    const leafletEl = document.getElementById("tlLeafletMap");
+    const svgEl = document.getElementById("tlSvgMapFallback");
+
+    if (typeof L !== "undefined") {
+        svgEl.classList.add("hidden");
+        leafletEl.classList.remove("hidden");
+        if (!tlLeafletMap) {
+            tlLeafletMap = L.map("tlLeafletMap", { zoomControl: true });
+            L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+                maxZoom: 18,
+                attribution: "&copy; OpenStreetMap",
+            }).addTo(tlLeafletMap);
+            tlLayerGroup = L.layerGroup().addTo(tlLeafletMap);
+        }
+        tlLayerGroup.clearLayers();
+
+        // Blue route line
+        const poly = L.polyline(data.routePoints, {
+            color: "#2563eb",
+            weight: 5,
+            opacity: 0.85,
+        }).addTo(tlLayerGroup);
+
+        // Green pickup pin & Red drop pin
+        const pickupIcon = L.divIcon({
+            className: "",
+            html: '<div style="width:16px;height:16px;border-radius:50%;background:#16a34a;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.4);"></div>',
+            iconSize: [16, 16],
+            iconAnchor: [8, 8],
+        });
+        const dropIcon = L.divIcon({
+            className: "",
+            html: '<div style="width:16px;height:16px;border-radius:50%;background:#dc2626;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.4);"></div>',
+            iconSize: [16, 16],
+            iconAnchor: [8, 8],
+        });
+
+        L.marker(data.pickup.coords, { icon: pickupIcon })
+            .bindPopup(`<strong>Pickup (पिकअप):</strong><br>${escapeHtml(data.pickup.address)}`)
+            .addTo(tlLayerGroup);
+        L.marker(data.drop.coords, { icon: dropIcon })
+            .bindPopup(`<strong>Drop (ड्रॉप):</strong><br>${escapeHtml(data.drop.address)}`)
+            .addTo(tlLayerGroup);
+
+        // Rotated yellow/orange truck icons clustered around pickup
+        (data.trucks || []).forEach((t) => {
+            const tIcon = L.divIcon({
+                className: "",
+                html: _truckMarkerSvg(t.headingDeg, t.vehicleType),
+                iconSize: [32, 32],
+                iconAnchor: [16, 16],
+            });
+            L.marker([t.lat, t.lon], { icon: tIcon })
+                .bindPopup(`<strong>${escapeHtml(t.vehicleType)} (${escapeHtml(t.truckCode)})</strong><br>Driver: ${escapeHtml(t.driverName)} (${t.driverRating}★)<br>ETA: ${t.etaMinutes}m · ${formatINR(t.totalAmount)}`)
+                .addTo(tlLayerGroup);
+        });
+
+        tlLeafletMap.fitBounds(poly.getBounds(), { padding: [46, 46] });
+    } else {
+        // Crisp light-mode SVG map fallback
+        leafletEl.classList.add("hidden");
+        svgEl.classList.remove("hidden");
+        svgEl.innerHTML = `
+            <svg viewBox="0 0 800 360" style="width:100%;height:100%;background:#f8fafc;">
+                <defs>
+                    <pattern id="tlGrid" width="40" height="40" patternUnits="userSpaceOnUse">
+                        <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#e2e8f0" stroke-width="1"/>
+                    </pattern>
+                </defs>
+                <rect width="800" height="360" fill="url(#tlGrid)"/>
+                <path d="M 150 185 Q 400 120 650 175" fill="none" stroke="#2563eb" stroke-width="5" stroke-linecap="round"/>
+                <circle cx="150" cy="185" r="10" fill="#16a34a" stroke="#fff" stroke-width="3"/>
+                <text x="90" y="218" fill="#111827" font-size="12" font-weight="700">${escapeHtml(data.pickup.address.slice(0, 28))} (पिकअप)</text>
+                <circle cx="650" cy="175" r="10" fill="#dc2626" stroke="#fff" stroke-width="3"/>
+                <text x="540" y="208" fill="#111827" font-size="12" font-weight="700">${escapeHtml(data.drop.address.slice(0, 28))} (ड्रॉप)</text>
+                ${(data.trucks || [])
+                    .map((t, idx) => {
+                        const x = 115 + (idx % 3) * 42;
+                        const y = 135 + Math.floor(idx / 3) * 85;
+                        return `<g transform="translate(${x},${y}) rotate(${t.headingDeg})"><rect x="-10" y="-7" width="20" height="14" rx="3" fill="#f59e0b" stroke="#111827" stroke-width="1.5"/></g>`;
+                    })
+                    .join("")}
+            </svg>
+        `;
+    }
+}
+
+function renderTruckLinkTrucks(data) {
+    const container = document.getElementById("tlTrucksList");
+    const trucks = data.trucks || [];
+    if (!trucks.length) {
+        container.innerHTML = renderEmptyState("No trucks nearby", "Try changing your pickup location.");
+        return;
+    }
+
+    container.innerHTML = trucks
+        .map((t) => {
+            const blocked = t.overloaded || !t.hazmatCompliant;
+            const reasonBadge = t.overloaded
+                ? `<span class="badge badge-danger">Overload Blocked (Max ${t.capacityTonnes}t)</span>`
+                : !t.hazmatCompliant
+                ? `<span class="badge badge-amber">Lacks HAZMAT Permit</span>`
+                : `<span class="badge badge-green">KYC · RC · Insurance Verified</span>`;
+
+            return `
+                <div class="tl-truck-card ${t.overloaded ? "is-overloaded" : ""}">
+                    <div class="provider-head">
+                        <div>
+                            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                <span class="tl-truck-icon-pill">${escapeHtml(t.vehicleType)}</span>
+                                <strong>${escapeHtml(t.truckCode)}</strong>
+                                <span class="badge badge-neutral">${t.capacityTonnes}t / ${t.volumeCbm}cbm</span>
+                            </div>
+                            <p class="provider-meta" style="margin-top:6px;">
+                                Driver: <strong>${escapeHtml(t.driverName)}</strong> (${t.driverRating}★) · ETA <span class="mono">${t.etaMinutes} min</span> · ${escapeHtml(t.hubArea)}
+                            </p>
+                        </div>
+                        <div style="text-align:right;">
+                            <div class="mono" style="font-size:18px; font-weight:700; color:#111827;">${formatINR(t.totalAmount)}</div>
+                            <div class="mono" style="font-size:11px; color:var(--accent-teal);">
+                                ₹${t.ratePerTon}/ton · ₹${t.ratePerKm}/km
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="tl-fare-breakdown">
+                        <div><span>Base Fare</span><strong>${formatINR(t.baseFare)}</strong></div>
+                        <div><span>Tolls</span><strong>${formatINR(t.tollCharges)}</strong></div>
+                        <div><span>Loading/Unload</span><strong>${formatINR(t.loadingCharges)}</strong></div>
+                        <div><span>GST (5%)</span><strong>${formatINR(t.gstAmount)}</strong></div>
+                    </div>
+
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                            ${reasonBadge}
+                            <span class="badge badge-teal">Driver Guarantee: ${formatINR(t.driverPayoutGuarantee)}</span>
+                        </div>
+                        <button type="button" class="btn btn-primary btn-sm" ${blocked ? "disabled style='opacity:0.5;cursor:not-allowed;'" : ""} onclick="bookTruckLinkTruck(${t.truckId})">
+                            ${t.overloaded ? "Overload Blocked" : !t.hazmatCompliant ? "Permit Required" : "Confirm Booking"}
+                        </button>
+                    </div>
+                </div>
+            `;
+        })
+        .join("");
+}
+
+async function bookTruckLinkTruck(truckId) {
+    const material_type = document.getElementById("tlMaterialType").value;
+    const hazardous_declared = document.getElementById("tlHazmatDeclared").checked;
+    const weight_tonnes = getTruckLinkWeightTonnes();
+
+    try {
+        const res = await apiRequest("/api/trucklink/bookings", {
+            method: "POST",
+            body: {
+                truck_id: truckId,
+                pickup_address: document.getElementById("tlPickupAddress").value.trim(),
+                drop_address: document.getElementById("tlDropAddress").value.trim(),
+                stops: tlStops,
+                route_mode: tlRouteMode,
+                material_type,
+                hazardous_declared,
+                weight_tonnes,
+                dimensions_note: document.getElementById("tlDimensions").value.trim(),
+                booking_mode: document.getElementById("tlBookingMode").value,
+                payment_method: document.getElementById("tlPaymentMethod").value,
+            },
+        });
+        const bk = res.booking;
+        showToast(`Booked ${bk.truck_code}! Pickup OTP: ${bk.pickup_otp} · GST Invoice ${res.invoice.invoice_no} generated.`);
+        await Promise.all([loadTruckLinkBookings(), loadErpWorkspace()]);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function loadTruckLinkBookings() {
+    const container = document.getElementById("tlBookingsList");
+    if (!container) return;
+    try {
+        const data = await apiRequest("/api/trucklink/bookings");
+        const list = data.bookings || [];
+        if (!list.length) {
+            container.innerHTML = renderEmptyState("No TruckLink bookings yet", "Select a verified truck above to book and receive Pickup/Drop OTPs.");
+            return;
+        }
+        container.innerHTML = list
+            .map((b) => {
+                const otpActions = !b.pickup_verified
+                    ? `<div class="item-actions">
+                           <input type="text" id="tlOtpIn-${b.id}" class="control-input" placeholder="Pickup OTP (${b.pickup_otp})" style="width:165px;padding:6px 9px;">
+                           <button type="button" class="btn btn-primary btn-sm" onclick="verifyTruckLinkOtp(${b.id}, 'pickup')">Verify Pickup OTP</button>
+                       </div>`
+                    : !b.drop_verified
+                    ? `<div class="item-actions">
+                           <input type="text" id="tlOtpIn-${b.id}" class="control-input" placeholder="Drop OTP (${b.drop_otp})" style="width:150px;padding:6px 9px;">
+                           <input type="text" id="tlEpodRec-${b.id}" class="control-input" placeholder="e-POD Receiver Name" style="width:165px;padding:6px 9px;">
+                           <button type="button" class="btn btn-primary btn-sm" onclick="verifyTruckLinkOtp(${b.id}, 'drop')">Verify Drop OTP &amp; e-POD</button>
+                       </div>`
+                    : `<p style="font-size:12.5px; color:var(--accent-green); font-weight:600; margin-top:8px;">
+                           ✓ e-POD Captured · Receiver: ${escapeHtml(b.epod_receiver)}
+                       </p>`;
+
+                return `
+                    <div class="list-item">
+                        <div class="provider-head">
+                            <div>
+                                <h4>#${b.id} · ${escapeHtml(b.vehicle_type)} (${escapeHtml(b.truck_code)})</h4>
+                                <p class="provider-meta">
+                                    ${escapeHtml(b.pickup_address)} → ${escapeHtml(b.drop_address)} · ${escapeHtml(b.material_type)} (${b.weight_tonnes}t, ${b.booking_mode})
+                                </p>
+                            </div>
+                            <span class="badge ${statusBadgeClass(b.status)}">${escapeHtml(b.status)}</span>
+                        </div>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap; margin:6px 0;">
+                            <span class="tl-otp-box">Pickup OTP: ${escapeHtml(b.pickup_otp)}</span>
+                            <span class="tl-otp-box">Drop OTP: ${escapeHtml(b.drop_otp)}</span>
+                            <span class="badge badge-teal">${formatINR(b.total_amount)}</span>
+                        </div>
+                        ${otpActions}
+                    </div>
+                `;
+            })
+            .join("");
+    } catch (err) {
+        container.innerHTML = renderEmptyState("Unable to load bookings", err.message);
+    }
+}
+
+async function verifyTruckLinkOtp(bookingId, stage) {
+    const otp = document.getElementById(`tlOtpIn-${bookingId}`).value.trim();
+    const recEl = document.getElementById(`tlEpodRec-${bookingId}`);
+    const epod_receiver = recEl ? recEl.value.trim() : "";
+
+    try {
+        await apiRequest(`/api/trucklink/bookings/${bookingId}/verify-otp`, {
+            method: "POST",
+            body: { stage, otp, epod_receiver },
+        });
+        showToast(stage === "pickup" ? "Pickup OTP verified — In Transit!" : "Drop OTP & e-POD verified — Delivered!");
+        await Promise.all([loadTruckLinkBookings(), loadErpWorkspace()]);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function loadTruckLinkDisputes() {
+    const container = document.getElementById("tlDisputesList");
+    if (!container) return;
+    try {
+        const data = await apiRequest("/api/trucklink/disputes");
+        const list = data.disputes || [];
+        if (!list.length) {
+            container.innerHTML = "<p class=\"provider-meta\">No open disputes or grievances.</p>";
+            return;
+        }
+        container.innerHTML = list
+            .map(
+                (d) => `
+                <div class="list-item">
+                    <div class="provider-head">
+                        <strong>${escapeHtml(d.category)}</strong>
+                        <span class="badge badge-amber">${escapeHtml(d.status)}</span>
+                    </div>
+                    <p class="provider-meta" style="margin-top:4px;">${escapeHtml(d.description)}</p>
+                </div>
+            `
+            )
+            .join("");
+    } catch (_) {
+        // Ignore
+    }
+}
+
+async function submitTruckLinkDispute(event) {
+    event.preventDefault();
+    const booking_id = document.getElementById("tlDisputeBookingId").value || null;
+    const category = document.getElementById("tlDisputeCategory").value;
+    const description = document.getElementById("tlDisputeDesc").value.trim();
+    try {
+        await apiRequest("/api/trucklink/disputes", {
+            method: "POST",
+            body: { booking_id, category, description },
+        });
+        document.getElementById("tlDisputeForm").reset();
+        showToast("Grievance ticket submitted.");
+        await loadTruckLinkDisputes();
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+/* ---------- MSME ERP SUITE (Orders, Directory, GST Invoices, Payments, Reports) ---------- */
+
+async function loadErpWorkspace() {
+    try {
+        const data = await apiRequest("/api/erp/overview");
+        tlErpData = data;
+        const r = data.reports || {};
+        document.getElementById("erpMonthlyExpense").textContent = formatINR(r.monthlyLogisticsExpense);
+        document.getElementById("erpCostPerTon").textContent = formatINR(r.costPerTon);
+        document.getElementById("erpCostPerKm").textContent = formatINR(r.costPerKm);
+        document.getElementById("erpOnTimePct").textContent = (r.onTimeDeliveryPct ?? 100) + "%";
+        document.getElementById("erpTonnesSub").textContent = (r.totalTonnesShipped ?? 0) + " T SHIPPED";
+
+        renderErpOrders(data.orders || []);
+        renderErpContacts(data.contacts || []);
+        renderErpInvoices(data.invoices || []);
+        renderErpPayments(data.payments || []);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+function renderErpOrders(orders) {
+    const el = document.getElementById("erpOrdersList");
+    if (!orders.length) {
+        el.innerHTML = "<p class=\"provider-meta\">No sales orders yet.</p>";
+        return;
+    }
+    el.innerHTML = orders
+        .map(
+            (o) => `
+            <div class="list-item">
+                <div class="provider-head">
+                    <strong>${escapeHtml(o.order_no)} · ${escapeHtml(o.customer_name)}</strong>
+                    <span class="badge ${statusBadgeClass(o.order_status)}">${escapeHtml(o.order_status)}</span>
+                </div>
+                <p class="provider-meta">
+                    SKU: <span class="mono">${escapeHtml(o.sku)}</span> · ${escapeHtml(o.material_type)} · <span class="mono">${o.weight_tonnes}t</span>
+                </p>
+                <p class="provider-meta">${escapeHtml(o.pickup_address)} → ${escapeHtml(o.drop_address)}</p>
+                ${
+                    o.order_status === "Inventory Ready"
+                        ? `<div class="item-actions">
+                               <button type="button" class="btn btn-primary btn-sm" onclick="dispatchErpOrder(${o.id})">Create Shipment from Order</button>
+                           </div>`
+                        : ""
+                }
+            </div>
+        `
+        )
+        .join("");
+}
+
+function renderErpContacts(contacts) {
+    const el = document.getElementById("erpContactsList");
+    if (!contacts.length) {
+        el.innerHTML = "<p class=\"provider-meta\">No saved contacts.</p>";
+        return;
+    }
+    el.innerHTML = contacts
+        .map(
+            (c) => `
+            <div class="list-item">
+                <div class="provider-head">
+                    <strong>${escapeHtml(c.name)}</strong>
+                    <span class="badge badge-neutral">${escapeHtml(c.contact_type)}</span>
+                </div>
+                <p class="provider-meta">GSTIN: <span class="mono">${escapeHtml(c.gstin || "N/A")}</span> · ${escapeHtml(c.city)}</p>
+                <p class="provider-meta">${escapeHtml(c.address)}</p>
+                <div class="item-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick='applyErpAddress(${JSON.stringify(c.address)}, "pickup")'>Use as Pickup</button>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick='applyErpAddress(${JSON.stringify(c.address)}, "drop")'>Use as Drop</button>
+                </div>
+            </div>
+        `
+        )
+        .join("");
+}
+
+function applyErpAddress(addr, target) {
+    if (target === "pickup") {
+        document.getElementById("tlPickupAddress").value = addr;
+    } else {
+        document.getElementById("tlDropAddress").value = addr;
+    }
+    const mapTabBtn = document.querySelector('[data-loop-tab="map"]');
+    switchLoopTab("map", mapTabBtn);
+    showToast(`Applied ${target} address to TruckLink map.`);
+}
+
+function renderErpInvoices(invoices) {
+    const el = document.getElementById("erpInvoicesList");
+    if (!invoices.length) {
+        el.innerHTML = renderEmptyState("No GST invoices yet", "Confirm a TruckLink booking to auto-generate GST Invoice, LR/Bilty, Challan & E-Way Bill.");
+        return;
+    }
+    el.innerHTML = invoices
+        .map(
+            (inv) => `
+            <div class="list-item">
+                <div class="provider-head">
+                    <strong>${escapeHtml(inv.invoice_no)}</strong>
+                    <span class="badge ${inv.payment_status === "Paid" ? "badge-green" : "badge-amber"}">${escapeHtml(inv.payment_status)}</span>
+                </div>
+                <p class="provider-meta">
+                    LR/Bilty: <span class="mono">${escapeHtml(inv.lr_bilty_no)}</span> · Challan: <span class="mono">${escapeHtml(inv.challan_no)}</span> · EWB: <span class="mono">${escapeHtml(inv.eway_bill_no)}</span>
+                </p>
+                <p class="provider-meta">
+                    Taxable: ${formatINR(inv.taxable_amount)} + GST: ${formatINR(inv.gst_amount)} = <strong class="mono">${formatINR(inv.total_amount)}</strong>
+                </p>
+                ${
+                    inv.payment_status !== "Paid"
+                        ? `<div class="item-actions">
+                               <button type="button" class="btn btn-primary btn-sm" onclick="payErpInvoice(${inv.id})">Pay &amp; Reconcile via UPI</button>
+                           </div>`
+                        : ""
+                }
+            </div>
+        `
+        )
+        .join("");
+}
+
+function renderErpPayments(payments) {
+    const el = document.getElementById("erpPaymentsList");
+    if (!payments.length) {
+        el.innerHTML = renderEmptyState("No payments yet", "UPI, Wallet, and MSME Credit transactions will appear here.");
+        return;
+    }
+    el.innerHTML = payments
+        .map(
+            (p) => `
+            <div class="list-item">
+                <div class="provider-head">
+                    <strong>${escapeHtml(p.reference_id)} (${escapeHtml(p.method)})</strong>
+                    <span class="badge badge-green">${escapeHtml(p.status)}</span>
+                </div>
+                <p class="provider-meta">
+                    Amount: <strong class="mono">${formatINR(p.amount)}</strong> · ${p.reconciled ? "Auto-Reconciled ✓" : "Pending"}
+                </p>
+            </div>
+        `
+        )
+        .join("");
+}
+
+async function submitErpOrder(event) {
+    event.preventDefault();
+    try {
+        await apiRequest("/api/erp/orders", {
+            method: "POST",
+            body: {
+                customer_name: document.getElementById("erpOrdCustomer").value.trim(),
+                sku: document.getElementById("erpOrdSku").value.trim(),
+                material_type: document.getElementById("erpOrdMaterial").value,
+                weight_tonnes: Number(document.getElementById("erpOrdWeight").value),
+                pickup_address: document.getElementById("erpOrdPickup").value.trim(),
+                drop_address: document.getElementById("erpOrdDrop").value.trim(),
+            },
+        });
+        document.getElementById("erpOrderForm").reset();
+        showToast("Sales order saved to MSME ERP.");
+        await loadErpWorkspace();
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function dispatchErpOrder(orderId) {
+    try {
+        const res = await apiRequest(`/api/erp/orders/${orderId}/dispatch`, {
+            method: "POST",
+            body: {},
+        });
+        showToast(`Dispatched! Linked Shipment #${res.shipmentId} created.`);
+        await loadErpWorkspace();
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function submitErpContact(event) {
+    event.preventDefault();
+    try {
+        await apiRequest("/api/erp/contacts", {
+            method: "POST",
+            body: {
+                name: document.getElementById("erpContName").value.trim(),
+                contact_type: document.getElementById("erpContType").value,
+                gstin: document.getElementById("erpContGstin").value.trim(),
+                city: document.getElementById("erpContCity").value.trim(),
+                address: document.getElementById("erpContAddress").value.trim(),
+            },
+        });
+        document.getElementById("erpContactForm").reset();
+        showToast("Contact address saved to MSME directory.");
+        await loadErpWorkspace();
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function payErpInvoice(invoiceId) {
+    try {
+        await apiRequest("/api/erp/payments", {
+            method: "POST",
+            body: { invoice_id: invoiceId, method: "UPI" },
+        });
+        showToast("Invoice paid & auto-reconciled via UPI.");
+        await loadErpWorkspace();
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+function exportErpCsv() {
+    if (!tlErpData) {
+        showToast("Load ERP workspace first.", true);
+        return;
+    }
+    const rows = [
+        ["InvoiceNo", "LR_Bilty", "Challan", "EWayBill", "Party", "Taxable", "GST", "Total", "Status"],
+        ...(tlErpData.invoices || []).map((i) => [
+            i.invoice_no, i.lr_bilty_no, i.challan_no, i.eway_bill_no, i.party_name,
+            i.taxable_amount, i.gst_amount, i.total_amount, i.payment_status,
+        ]),
+    ];
+    const csv = rows.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "trucklink_msme_erp_report.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast("Exported Excel-compatible CSV report.");
+}
+
+/* ---------- MODE A & MODE B: SMART CARGO & MULTI-TRANSPORT COLLABORATION ---------- */
+
+let lastCollabQuery = null;
+
+async function loadCollabWorkspace() {
+    if (currentUser) {
+        const compA = document.getElementById("collabCompanyName");
+        const compB = document.getElementById("collabBName");
+        if (compA && !compA.value) compA.value = currentUser.business_name;
+        if (compB && !compB.value) compB.value = currentUser.business_name;
+    }
+
+    try {
+        const data = await apiRequest("/api/loop/collab/overview");
+        renderCollabTrucks(data.companyTrucks || []);
+        renderCollabBookings(data.sharedBookings || []);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+function renderCollabTrucks(trucks) {
+    const el = document.getElementById("collabTrucksList");
+    if (!trucks.length) {
+        el.innerHTML = renderEmptyState("No Mode A trucks published", "Transport Company A can publish truck details & extra space above.");
+        return;
+    }
+    el.innerHTML = trucks
+        .map((t) => {
+            const utilPct = Math.min(100, Math.round((Number(t.occupied_tonnes) / Math.max(0.1, Number(t.total_capacity_tonnes))) * 100));
+            return `
+                <div class="list-item">
+                    <div class="provider-head">
+                        <div>
+                            <h4>${escapeHtml(t.company_name)} · <span class="mono">${escapeHtml(t.truck_code)}</span></h4>
+                            <p class="provider-meta">${escapeHtml(t.vehicle_type)} · ${escapeHtml(t.route)} · Departs ${escapeHtml(t.departure_time)}</p>
+                        </div>
+                        <span class="badge ${t.available_capacity_tonnes > 0 ? "badge-teal" : "badge-green"}">${escapeHtml(t.status)}</span>
+                    </div>
+                    <div class="capacity-meter">
+                        <div class="capacity-meter-labels">
+                            <span>Loaded: ${t.occupied_tonnes}t / ${t.total_capacity_tonnes}t</span>
+                            <strong>${t.available_capacity_tonnes}t extra space · ${formatINR(t.rate_per_ton)}/t</strong>
+                        </div>
+                        <div class="capacity-track"><div class="capacity-fill" style="width:${utilPct}%;"></div></div>
+                    </div>
+                </div>
+            `;
+        })
+        .join("");
+}
+
+function renderCollabBookings(bookings) {
+    const el = document.getElementById("collabBookingsList");
+    if (!bookings.length) {
+        el.innerHTML = renderEmptyState("No combined cargo bookings yet", "Use Mode B to match and combine cargo into a Company A truck.");
+        return;
+    }
+    el.innerHTML = bookings
+        .map((b) => {
+            const nextBtn =
+                b.tracking_stage === "Booking Confirmed"
+                    ? `<button type="button" class="btn btn-secondary btn-sm" onclick="updateCollabBookingStatus(${b.id}, 'In Transit')">Mark In Transit</button>`
+                    : b.tracking_stage === "In Transit"
+                    ? `<button type="button" class="btn btn-primary btn-sm" onclick="updateCollabBookingStatus(${b.id}, 'Combined Cargo Delivered')">Confirm Combined Delivery</button>`
+                    : "";
+            return `
+                <div class="list-item">
+                    <div class="provider-head">
+                        <div>
+                            <h4>${escapeHtml(b.confirmation_code)} · ${escapeHtml(b.pickup_location)} → ${escapeHtml(b.delivery_destination)}</h4>
+                            <p class="provider-meta">
+                                Company A: <strong>${escapeHtml(b.company_a_name)}</strong> (${escapeHtml(b.truck_code)}) + Company B: <strong>${escapeHtml(b.company_b_name)}</strong>
+                            </p>
+                        </div>
+                        <span class="badge ${statusBadgeClass(b.tracking_stage === "Combined Cargo Delivered" ? "Delivered" : b.tracking_stage)}">${escapeHtml(b.tracking_stage)}</span>
+                    </div>
+                    <p class="provider-meta">
+                        ${escapeHtml(b.material_type)} · <span class="mono">${b.quantity_tonnes}t</span> · Charge: <strong class="mono">${formatINR(b.combined_charge)}</strong> · Saved <strong class="mono" style="color:var(--accent-green);">${formatINR(b.savings_amount)}</strong>
+                    </p>
+                    <div class="item-actions">${nextBtn}</div>
+                </div>
+            `;
+        })
+        .join("");
+}
+
+async function submitCollabTruck(event) {
+    event.preventDefault();
+    try {
+        await apiRequest("/api/loop/collab/trucks", {
+            method: "POST",
+            body: {
+                company_name: document.getElementById("collabCompanyName").value.trim(),
+                truck_code: document.getElementById("collabTruckCode").value.trim(),
+                vehicle_type: document.getElementById("collabVehicleType").value,
+                rate_per_ton: Number(document.getElementById("collabRatePerTon").value),
+                total_capacity_tonnes: Number(document.getElementById("collabTotalCap").value),
+                occupied_tonnes: Number(document.getElementById("collabOccupied").value),
+                current_location: document.getElementById("collabCurLoc").value.trim(),
+                destination: document.getElementById("collabDest").value.trim(),
+                route: document.getElementById("collabRoute").value.trim(),
+            },
+        });
+        document.getElementById("collabTruckForm").reset();
+        showToast("Mode A truck & available extra space published!");
+        await loadCollabWorkspace();
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function findCollabMatches(event) {
+    event.preventDefault();
+    const query = {
+        company_b_name: document.getElementById("collabBName").value.trim(),
+        material_type: document.getElementById("collabMatType").value,
+        quantity_tonnes: Number(document.getElementById("collabQty").value),
+        pickup_location: document.getElementById("collabPickup").value.trim(),
+        delivery_destination: document.getElementById("collabDropDest").value.trim(),
+    };
+    lastCollabQuery = query;
+
+    const listEl = document.getElementById("collabMatchesList");
+    listEl.innerHTML = '<div class="skeleton-line"></div>';
+    try {
+        const res = await apiRequest("/api/loop/collab/match", {
+            method: "POST",
+            body: query,
+        });
+        const matches = res.matches || [];
+        if (!matches.length) {
+            listEl.innerHTML = renderEmptyState("No matching Company A trucks", "Publish a Mode A truck on the left or adjust pickup/destination & tonnage.");
+            return;
+        }
+        listEl.innerHTML = matches
+            .map(
+                (m) => `
+                <div class="match-card is-shared">
+                    <div class="provider-head">
+                        <h4>${escapeHtml(m.companyAName)} · ${escapeHtml(m.truckCode)} (${escapeHtml(m.vehicleType)})</h4>
+                        <span class="badge badge-teal">${m.newUtilizationPct}% Combined Util</span>
+                    </div>
+                    <p class="provider-meta">
+                        Route: ${escapeHtml(m.route)} · Free Space: <strong class="mono">${m.availableCapacityTonnes}t</strong> · Rate: <span class="mono">${formatINR(m.ratePerTon)}/t</span>
+                    </p>
+                    <p style="font-size:13px; font-weight:600; color:var(--accent-teal);">
+                        Shared Cargo Cost: <span class="mono">${formatINR(m.combinedCharge)}</span> (Save ~${formatINR(m.estimatedSavings)} vs separate truck)
+                    </p>
+                    <div class="item-actions">
+                        <button type="button" class="btn btn-primary btn-sm" onclick="combineCollabCargo(${m.truckId})">
+                            Coordinate &amp; Combine Cargo (Mode B)
+                        </button>
+                    </div>
+                </div>
+            `
+            )
+            .join("");
+    } catch (err) {
+        listEl.innerHTML = renderEmptyState("Match failed", err.message);
+        showToast(err.message, true);
+    }
+}
+
+async function combineCollabCargo(truckId) {
+    const q = lastCollabQuery || {
+        company_b_name: document.getElementById("collabBName").value.trim(),
+        material_type: document.getElementById("collabMatType").value,
+        quantity_tonnes: Number(document.getElementById("collabQty").value),
+        pickup_location: document.getElementById("collabPickup").value.trim(),
+        delivery_destination: document.getElementById("collabDropDest").value.trim(),
+    };
+    try {
+        const res = await apiRequest("/api/loop/collab/combine", {
+            method: "POST",
+            body: { company_truck_id: truckId, ...q, booking_mode: "Mode B" },
+        });
+        showToast(`Confirmed ${res.booking.confirmation_code}! Cargo combined into ${res.truck.truck_code}.`);
+        document.getElementById("collabMatchesList").innerHTML = "";
+        await loadCollabWorkspace();
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function updateCollabBookingStatus(bookingId, tracking_stage) {
+    try {
+        await apiRequest(`/api/loop/collab/bookings/${bookingId}/status`, {
+            method: "POST",
+            body: { tracking_stage },
+        });
+        showToast("Combined delivery updated: " + tracking_stage);
+        await loadCollabWorkspace();
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
 /* ---------- LOOP LOAD (Return-Load Chaining, Escrow, Docs, Chat, Alerts) ---------- */
 
 function _defaultWindowInputs() {
@@ -1587,6 +2671,23 @@ async function previewLoopDiscount() {
 }
 
 async function loadLoopWorkspace() {
+    const activeTabBtn = document.querySelector("[data-loop-tab].active");
+    const activeTab = activeTabBtn ? activeTabBtn.dataset.loopTab : "map";
+    if (activeTab === "map") {
+        await Promise.all([refreshTruckLinkMap(), loadTruckLinkBookings(), loadTruckLinkDisputes()]);
+        if (tlLeafletMap) {
+            setTimeout(() => tlLeafletMap.invalidateSize(), 60);
+        }
+    } else if (activeTab === "collab") {
+        await loadCollabWorkspace();
+    } else if (activeTab === "erp") {
+        await loadErpWorkspace();
+    } else {
+        await loadLoopChainOnly();
+    }
+}
+
+async function loadLoopChainOnly() {
     const chainsEl = document.getElementById("loopChainsList");
     chainsEl.innerHTML = '<div class="skeleton-line"></div><div class="skeleton-line"></div>';
     _defaultWindowInputs();
@@ -2589,66 +3690,456 @@ async function updateQuotationStatus(id, status) {
     }
 }
 
-/* ---------- ROUTERESCUE (Disruptions) ---------- */
+/* ---------- ROUTERESCUE (Operations Control & Disruptions) ---------- */
+
+let rrDisruptionsCache = [];
+let rrShipmentsCache = [];
+let rrNotificationsCache = [];
+let rrHubCoords = {};
+let rrLeafletMap = null;
+let rrLayerGroup = null;
+let rrSearchTimer = null;
+let rrFocusedDisruptionId = null;
+
+const RR_WORKFLOW_STAGES = ["Reported", "Under Review", "Rescue Assigned", "In Transit", "Resolved"];
+
+function debouncedLoadDisruptions() {
+    clearTimeout(rrSearchTimer);
+    rrSearchTimer = setTimeout(() => loadDisruptions(), 220);
+}
+
+function resetDisruptionFilters() {
+    const searchEl = document.getElementById("rrSearch");
+    const sevEl = document.getElementById("rrFilterSeverity");
+    const statEl = document.getElementById("rrFilterStatus");
+    if (searchEl) searchEl.value = "";
+    if (sevEl) sevEl.value = "all";
+    if (statEl) statEl.value = "all";
+    loadDisruptions();
+}
+
+function prefillDisruptionFromShipment() {
+    const sel = document.getElementById("disruptionShipmentId");
+    const preview = document.getElementById("rrSelectedShipmentInfo");
+    const routeEl = document.getElementById("disruptionRoute");
+    const locEl = document.getElementById("disruptionLocation");
+    if (!sel || !preview) return;
+
+    const chosen = rrShipmentsCache.find((s) => String(s.id) === String(sel.value));
+    if (!chosen) {
+        preview.classList.add("hidden");
+        preview.innerHTML = "";
+        return;
+    }
+
+    if (routeEl && !routeEl.dataset.manualEdit) {
+        routeEl.value = chosen.route || "";
+    } else if (routeEl && chosen.route) {
+        routeEl.value = chosen.route;
+    }
+    if (locEl && !locEl.value.trim()) {
+        const originPart = (chosen.route || "").split("→")[0].trim();
+        if (originPart) locEl.value = originPart;
+    }
+
+    preview.classList.remove("hidden");
+    preview.innerHTML = `
+        <div class="rr-shipment-preview">
+            <strong>Linked Shipment #${chosen.id}:</strong> ${escapeHtml(chosen.route)} ·
+            <span>Goods: <strong>${escapeHtml(chosen.goods_type)}</strong> (${escapeHtml(chosen.weight_tonnes || "Std")}t)</span> ·
+            <span>Carrier: <strong>${escapeHtml(chosen.partner_name || "Unassigned")}</strong></span> ·
+            <span class="badge ${statusBadgeClass(chosen.status)}">${escapeHtml(chosen.status)}</span>
+        </div>
+    `;
+}
 
 async function loadDisruptions() {
     const container = document.getElementById("disruptionList");
+    if (!container) return;
     container.innerHTML = '<div class="skeleton-line"></div>';
+
+    const params = new URLSearchParams();
+    const searchVal = (document.getElementById("rrSearch")?.value || "").trim();
+    const sevVal = document.getElementById("rrFilterSeverity")?.value || "all";
+    const statusVal = document.getElementById("rrFilterStatus")?.value || "all";
+    if (searchVal) params.set("search", searchVal);
+    if (sevVal !== "all") params.set("severity", sevVal);
+    if (statusVal !== "all") params.set("status", statusVal);
 
     try {
         const [disruptionData, shipData] = await Promise.all([
-            apiRequest("/api/disruptions"),
+            apiRequest("/api/disruptions" + (params.toString() ? "?" + params.toString() : "")),
             apiRequest("/api/shipments"),
         ]);
 
+        rrDisruptionsCache = disruptionData.disruptions || [];
+        rrShipmentsCache = shipData.shipments || [];
+        rrNotificationsCache = disruptionData.notifications || [];
+        rrHubCoords = disruptionData.hub_coordinates || {};
+
         const select = document.getElementById("disruptionShipmentId");
+        const prevSelected = select.value;
         select.innerHTML =
             '<option value="">Optional: Link an existing shipment</option>' +
-            shipData.shipments
+            rrShipmentsCache
                 .map(
                     (s) =>
-                        `<option value="${s.id}">${escapeHtml(s.route)} (${escapeHtml(s.status)})</option>`
+                        `<option value="${s.id}">#${s.id} · ${escapeHtml(s.route)} (${escapeHtml(s.goods_type)} · ${escapeHtml(s.status)})</option>`
                 )
                 .join("");
+        if (prevSelected) select.value = prevSelected;
 
-        if (!disruptionData.disruptions.length) {
-            container.innerHTML = renderEmptyState(
-                "All corridors clear",
-                "No shipment disruptions have been logged. Report one on the left if a delay occurs."
-            );
-            return;
-        }
-
-        container.innerHTML = disruptionData.disruptions
-            .map(
-                (d) => `
-                <div class="list-item">
-                    <div class="provider-head">
-                        <h4>${escapeHtml(d.route)}</h4>
-                        <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                            <span class="badge ${statusBadgeClass(d.severity)}">${escapeHtml(d.severity)}</span>
-                            <span class="badge ${statusBadgeClass(d.status)}">${escapeHtml(d.status)}</span>
-                        </div>
-                    </div>
-                    <p style="margin:8px 0; font-size:14px;">${escapeHtml(d.issue)}</p>
-                    <p class="provider-meta">
-                        Suggested Rescue Carrier: <strong>${escapeHtml(d.rescue_partner)}</strong>
-                    </p>
-                    <div class="item-actions">
-                        ${
-                            d.status !== "Resolved"
-                                ? `<button type="button" class="btn btn-primary btn-sm" onclick="resolveDisruption(${d.id})">Mark Resolved</button>`
-                                : ""
-                        }
-                    </div>
-                </div>
-            `
-            )
-            .join("");
+        renderDisruptionAnalytics(disruptionData.analytics || {}, disruptionData.critical_unread || 0);
+        renderDisruptionNotifications(rrNotificationsCache, disruptionData.unread_notifications || 0);
+        renderDisruptionMap();
+        renderDisruptionLog(rrDisruptionsCache);
     } catch (err) {
         container.innerHTML = renderEmptyState("Unable to load disruptions", err.message);
         showToast(err.message, true);
     }
+}
+
+function renderDisruptionAnalytics(analytics, criticalUnread) {
+    const setTxt = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = val;
+    };
+    setTxt("rrStatActive", analytics.active_disruptions ?? 0);
+    setTxt(
+        "rrStatCriticalNote",
+        `${analytics.critical_active ?? 0} Critical · ${analytics.high_active ?? 0} High severity`
+    );
+    setTxt("rrStatAffected", analytics.affected_shipments ?? 0);
+    setTxt("rrStatResolved", analytics.resolved_incidents ?? 0);
+    setTxt("rrStatAssignedNote", `${analytics.rescue_assigned_count ?? 0} rescues assigned total`);
+    setTxt("rrStatAvgRes", analytics.avg_resolution_display || "—");
+
+    const critPill = document.getElementById("rrCriticalPill");
+    if (critPill) {
+        const critCount = analytics.critical_active ?? 0;
+        critPill.textContent = `${critCount} Critical Active`;
+        critPill.classList.toggle("hidden", critCount === 0);
+    }
+
+    const banner = document.getElementById("rrCriticalBanner");
+    if (banner) {
+        const critIncident = rrDisruptionsCache.find((d) => d.severity === "Critical" && d.status !== "Resolved");
+        if (critIncident) {
+            banner.classList.remove("hidden");
+            banner.innerHTML = `
+                <div>
+                    <strong>CRITICAL DISRUPTION ACTIVE (${escapeHtml(critIncident.incident_code || "#" + critIncident.id)}):</strong>
+                    ${escapeHtml(critIncident.route)} at <strong>${escapeHtml(critIncident.location_point || "Corridor")}</strong> — ${escapeHtml(critIncident.issue)}
+                    ${critUnread > 0 ? `<span class="badge badge-danger" style="margin-left:8px;">${critUnread} Unread Alert(s)</span>` : ""}
+                </div>
+                <button type="button" class="btn btn-signal btn-sm" onclick="focusDisruptionOnMap(${critIncident.id})">Focus Corridor &amp; Assign Rescue</button>
+            `;
+        } else {
+            banner.classList.add("hidden");
+            banner.innerHTML = "";
+        }
+    }
+}
+
+function renderDisruptionNotifications(list, unreadCount) {
+    const wrap = document.getElementById("rrNotificationsList");
+    const badge = document.getElementById("rrNotifCountBadge");
+    if (badge) {
+        badge.textContent = `${unreadCount} Unread`;
+        badge.className = `badge ${unreadCount > 0 ? "badge-danger" : "badge-neutral"}`;
+    }
+    if (!wrap) return;
+
+    if (!list.length) {
+        wrap.innerHTML = `<p class="provider-meta">No operator disruption alerts recorded yet.</p>`;
+        return;
+    }
+    wrap.innerHTML = list
+        .slice(0, 6)
+        .map((n) => {
+            const cls = n.level === "Critical" && !n.is_read ? "is-critical" : !n.is_read ? "is-unread" : "";
+            return `
+                <div class="rr-notif-item ${cls}" style="${n.is_read ? "opacity:0.74;" : ""}">
+                    <div class="provider-head">
+                        <strong>${escapeHtml(n.title)}</strong>
+                        <span class="badge ${n.level === "Critical" ? "badge-danger" : n.level === "Warning" ? "badge-amber" : "badge-teal"}">${escapeHtml(n.level)}</span>
+                    </div>
+                    <p style="margin:5px 0;">${escapeHtml(n.message)}</p>
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                        <span class="provider-source-line">${escapeHtml(n.created_at)}</span>
+                        ${
+                            !n.is_read
+                                ? `<button type="button" class="btn btn-secondary btn-sm" onclick="markDisruptionNotificationRead(${n.id})">Mark Read</button>`
+                                : `<span class="badge badge-neutral">Read</span>`
+                        }
+                    </div>
+                </div>
+            `;
+        })
+        .join("");
+}
+
+function renderDisruptionLog(list) {
+    const container = document.getElementById("disruptionList");
+    if (!list.length) {
+        container.innerHTML = renderEmptyState(
+            "All corridors clear",
+            "No matching disruptions found. Adjust filters or report an incident above."
+        );
+        return;
+    }
+
+    container.innerHTML = list
+        .map((d) => {
+            const normalizedStatus = d.status === "Open" ? "Reported" : d.status === "Rerouted" ? "Rescue Assigned" : d.status;
+            const currentIdx = Math.max(0, RR_WORKFLOW_STAGES.indexOf(normalizedStatus));
+            const pipelineHtml = RR_WORKFLOW_STAGES.map((stage, idx) => {
+                const cls = idx < currentIdx ? "is-done" : idx === currentIdx ? "is-current" : "";
+                return `<span class="rr-stage-pill ${cls}">${escapeHtml(stage)}</span>`;
+            }).join("");
+
+            const impacted = d.impacted_shipments || [];
+            const impactedHtml = impacted.length
+                ? `<div class="rr-impact-box">
+                        <strong>Automatic Shipment Impact (${impacted.length} ${impacted.length === 1 ? "delivery" : "deliveries"} affected):</strong>
+                        <div style="margin-top:4px;">${impacted
+                            .map(
+                                (s) =>
+                                    `<span class="badge ${s.is_primary ? "badge-danger" : "badge-amber"}" style="margin:2px 4px 2px 0;">#${s.id} ${escapeHtml(s.route)} (${escapeHtml(s.status)}${s.is_primary ? " · Primary" : ""})</span>`
+                            )
+                            .join("")}</div>
+                    </div>`
+                : `<div class="rr-impact-box"><strong>Corridor Impact:</strong> ${escapeHtml(d.impacted_summary || "No overlapping active deliveries detected.")}</div>`;
+
+            const recs = d.recommendations || [];
+            const recsHtml =
+                d.status !== "Resolved" && recs.length
+                    ? `<div style="margin-top:12px;">
+                            <strong style="font-size:13px;">Smart Carrier Recommendations (Route · Availability · Capacity):</strong>
+                            <div class="rr-rec-grid">
+                                ${recs
+                                    .map((r, idx) => {
+                                        const isConfirmed =
+                                            d.assigned_carrier_name &&
+                                            d.assigned_carrier_name === r.carrier_name &&
+                                            (!d.assigned_vehicle_code || d.assigned_vehicle_code === r.vehicle_code);
+                                        return `
+                                            <div class="rr-rec-card ${isConfirmed ? "is-confirmed" : ""}">
+                                                <div class="provider-head">
+                                                    <strong>${escapeHtml(r.carrier_name)}</strong>
+                                                    <span class="badge badge-teal">${escapeHtml(r.route_score)}% Match</span>
+                                                </div>
+                                                <div style="margin:4px 0; color:#475569;">
+                                                    ${escapeHtml(r.vehicle_type)} (${escapeHtml(r.capacity_tonnes)}t · ${escapeHtml(r.vehicle_code)})<br>
+                                                    ETA: <strong>${escapeHtml(r.eta_minutes)}m</strong> · Est: <strong>${formatINR(r.estimated_cost)}</strong> · ${escapeHtml(r.capacity_fit)}
+                                                </div>
+                                                <div class="provider-source-line">${escapeHtml(r.match_reason)}</div>
+                                                <div style="margin-top:8px;">
+                                                    ${
+                                                        isConfirmed
+                                                            ? `<span class="badge badge-green">Confirmed Rescue</span>`
+                                                            : `<button type="button" class="btn btn-primary btn-sm" onclick="confirmRescueAssignment(${d.id}, ${idx})">Confirm Rescue Assignment</button>`
+                                                    }
+                                                </div>
+                                            </div>
+                                        `;
+                                    })
+                                    .join("")}
+                            </div>
+                        </div>`
+                    : "";
+
+            const eventsHtml = (d.events || []).length
+                ? `<div class="rr-events-list">
+                        <strong>Audit Timeline:</strong>
+                        ${d.events
+                            .slice(-4)
+                            .map((ev) => `<div>• <strong>${escapeHtml(ev.status)}</strong> (${escapeHtml(ev.actor_name)}): ${escapeHtml(ev.notes)} <span style="color:#94a3b8;">[${escapeHtml(ev.created_at)}]</span></div>`)
+                            .join("")}
+                    </div>`
+                : "";
+
+            const stageButtons =
+                d.status !== "Resolved"
+                    ? `
+                        <select id="rrStatusSel-${d.id}" aria-label="Incident workflow stage" class="rr-compact-select" onchange="updateDisruptionStatus(${d.id}, this.value)">
+                            ${RR_WORKFLOW_STAGES.map(
+                                (st) => `<option value="${st}" ${normalizedStatus === st ? "selected" : ""}>Stage: ${st}</option>`
+                            ).join("")}
+                        </select>
+                        <input type="text" id="rrResNote-${d.id}" class="rr-compact-select" style="min-width:190px;" placeholder="Optional handoff / resolution note">
+                        <button type="button" class="btn btn-primary btn-sm" onclick="resolveDisruption(${d.id})">Mark Resolved</button>
+                    `
+                    : `<span class="badge badge-green">Resolved${d.resolved_at ? " · " + escapeHtml(d.resolved_at) : ""}</span>`;
+
+            return `
+                <article class="rr-incident-card ${d.severity === "Critical" && d.status !== "Resolved" ? "is-critical" : ""}" id="rrCard-${d.id}">
+                    <div class="provider-head">
+                        <div>
+                            <h4>${escapeHtml(d.incident_code || "INC-" + d.id)} · ${escapeHtml(d.route)}</h4>
+                            <p class="provider-meta">
+                                Disruption Point: <strong>${escapeHtml(d.location_point || "Corridor")}</strong> ·
+                                ${d.shipment_id ? `Shipment <strong>#${d.shipment_id}</strong> · ` : ""}
+                                Logged: ${escapeHtml(d.created_at)}
+                            </p>
+                        </div>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                            <span class="badge ${statusBadgeClass(d.severity)}">${escapeHtml(d.severity)}</span>
+                            <span class="badge ${statusBadgeClass(normalizedStatus)}">${escapeHtml(normalizedStatus)}</span>
+                        </div>
+                    </div>
+
+                    <p style="margin:8px 0; font-size:14px;">${escapeHtml(d.issue)}</p>
+                    <div class="rr-pipeline">${pipelineHtml}</div>
+                    ${impactedHtml}
+
+                    <p class="provider-meta">
+                        ${
+                            d.assigned_carrier_name
+                                ? `Confirmed Rescue Carrier: <strong>${escapeHtml(d.assigned_carrier_name)}</strong> (${escapeHtml(d.assigned_vehicle_code || "Rescue Unit")})`
+                                : `Top Suggested Carrier: <strong>${escapeHtml(d.rescue_partner || "Evaluating...")}</strong>`
+                        }
+                        ${d.resolution_notes ? ` · Note: <em>${escapeHtml(d.resolution_notes)}</em>` : ""}
+                    </p>
+
+                    ${recsHtml}
+
+                    <div class="item-actions" style="margin-top:12px;">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="focusDisruptionOnMap(${d.id})">Focus on Map</button>
+                        ${stageButtons}
+                    </div>
+
+                    ${eventsHtml}
+                </article>
+            `;
+        })
+        .join("");
+}
+
+function renderDisruptionMap() {
+    const leafletEl = document.getElementById("rrLeafletMap");
+    const svgEl = document.getElementById("rrSvgFallbackMap");
+    const filterMode = document.getElementById("rrMapFilter")?.value || "active";
+    if (!leafletEl || !svgEl) return;
+
+    const items = rrDisruptionsCache.filter((d) => filterMode === "all" || d.status !== "Resolved");
+    const sevColor = (d) => {
+        if (d.status === "Resolved") return "#0d9488";
+        if (d.severity === "Critical") return "#dc2626";
+        if (d.severity === "High") return "#ea580c";
+        if (d.severity === "Medium") return "#d97706";
+        return "#0d9488";
+    };
+
+    const statusSub = document.getElementById("rrMapStatusSub");
+    if (statusSub) {
+        statusSub.textContent = `${items.length} corridor(s) plotted across India hubs`;
+    }
+
+    if (typeof L !== "undefined") {
+        svgEl.classList.add("hidden");
+        leafletEl.classList.remove("hidden");
+        if (!rrLeafletMap) {
+            rrLeafletMap = L.map("rrLeafletMap", { zoomControl: true });
+            L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+                attribution: "&copy; OpenStreetMap contributors",
+                maxZoom: 18,
+            }).addTo(rrLeafletMap);
+            rrLayerGroup = L.layerGroup().addTo(rrLeafletMap);
+        }
+        rrLayerGroup.clearLayers();
+
+        const boundsPts = [];
+        items.forEach((d) => {
+            const mp = d.map_points || {};
+            const o = mp.origin || { name: "Mumbai", lat: 19.076, lng: 72.8777 };
+            const pt = mp.disruption || o;
+            const dest = mp.destination || { name: "Pune", lat: 18.5204, lng: 73.8567 };
+            const col = sevColor(d);
+
+            const line = L.polyline([[o.lat, o.lng], [pt.lat, pt.lng], [dest.lat, dest.lng]], {
+                color: col,
+                weight: d.id === rrFocusedDisruptionId ? 5 : 3,
+                opacity: 0.85,
+                dashArray: d.status === "Resolved" ? "6,6" : null,
+            }).addTo(rrLayerGroup);
+
+            const marker = L.circleMarker([pt.lat, pt.lng], {
+                radius: d.severity === "Critical" ? 10 : 8,
+                color: "#ffffff",
+                weight: 2,
+                fillColor: col,
+                fillOpacity: 0.95,
+            }).addTo(rrLayerGroup);
+
+            marker.bindPopup(`
+                <div style="font-family:'Plus Jakarta Sans',sans-serif; min-width:200px;">
+                    <strong>${escapeHtml(d.incident_code || "#" + d.id)} · ${escapeHtml(d.severity)}</strong>
+                    <div style="font-size:12px; margin-top:4px;">
+                        <div><strong>Route:</strong> ${escapeHtml(d.route)}</div>
+                        <div><strong>Point:</strong> ${escapeHtml(pt.name)}</div>
+                        <div><strong>Issue:</strong> ${escapeHtml(d.issue)}</div>
+                        <div><strong>Rescue:</strong> ${escapeHtml(d.assigned_carrier_name || d.rescue_partner || "Pending")}</div>
+                    </div>
+                </div>
+            `);
+            if (d.id === rrFocusedDisruptionId) marker.openPopup();
+            boundsPts.push([o.lat, o.lng], [pt.lat, pt.lng], [dest.lat, dest.lng]);
+        });
+
+        if (boundsPts.length) {
+            rrLeafletMap.fitBounds(boundsPts, { padding: [32, 32], maxZoom: 8 });
+        } else {
+            rrLeafletMap.setView([19.5, 75.5], 5);
+        }
+        setTimeout(() => rrLeafletMap && rrLeafletMap.invalidateSize(), 120);
+        return;
+    }
+
+    // Offline SVG corridor fallback map
+    leafletEl.classList.add("hidden");
+    svgEl.classList.remove("hidden");
+    const minLat = 12.0;
+    const maxLat = 29.5;
+    const minLng = 71.5;
+    const maxLng = 81.5;
+    const project = (lat, lng) => {
+        const x = 40 + ((lng - minLng) / (maxLng - minLng)) * 520;
+        const y = 270 - ((lat - minLat) / (maxLat - minLat)) * 230;
+        return [Math.round(x), Math.round(y)];
+    };
+
+    const linesSvg = items
+        .map((d) => {
+            const mp = d.map_points || {};
+            const o = mp.origin || { lat: 19.07, lng: 72.87, name: "Origin" };
+            const pt = mp.disruption || o;
+            const dest = mp.destination || { lat: 18.52, lng: 73.85, name: "Dest" };
+            const [x1, y1] = project(o.lat, o.lng);
+            const [xm, ym] = project(pt.lat, pt.lng);
+            const [x2, y2] = project(dest.lat, dest.lng);
+            const col = sevColor(d);
+            return `
+                <polyline points="${x1},${y1} ${xm},${ym} ${x2},${y2}" fill="none" stroke="${col}" stroke-width="${d.id === rrFocusedDisruptionId ? 4 : 2.5}" stroke-opacity="0.85" />
+                <circle cx="${xm}" cy="${ym}" r="${d.severity === "Critical" ? 8 : 6}" fill="${col}" stroke="#fff" stroke-width="2" />
+                <text x="${xm + 10}" y="${ym + 4}" font-size="11" font-weight="600" fill="#0f172a">${escapeHtml(pt.name)} (${escapeHtml(d.severity)})</text>
+            `;
+        })
+        .join("");
+
+    svgEl.innerHTML = `
+        <svg viewBox="0 0 600 300" style="width:100%; height:100%; background:#f1f5f9;">
+            <text x="16" y="24" font-size="12" font-weight="700" fill="#334155">ROUTERESCUE India Corridor Map (${items.length} plotted)</text>
+            ${linesSvg || '<text x="200" y="150" font-size="13" fill="#64748b">All corridors clear</text>'}
+        </svg>
+    `;
+}
+
+function focusDisruptionOnMap(disruptionId) {
+    rrFocusedDisruptionId = disruptionId;
+    renderDisruptionMap();
+    const mapWrap = document.getElementById("rrMapWrapper");
+    if (mapWrap) mapWrap.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
 async function reportDisruption(event) {
@@ -2656,28 +4147,87 @@ async function reportDisruption(event) {
     const payload = {
         shipment_id: document.getElementById("disruptionShipmentId").value || null,
         route: document.getElementById("disruptionRoute").value.trim(),
+        location_point: (document.getElementById("disruptionLocation")?.value || "").trim(),
         severity: document.getElementById("disruptionSeverity").value,
         issue: document.getElementById("disruptionIssue").value.trim(),
     };
 
     try {
-        await apiRequest("/api/disruptions", { method: "POST", body: payload });
+        const res = await apiRequest("/api/disruptions", { method: "POST", body: payload });
         document.getElementById("disruptionForm").reset();
+        const preview = document.getElementById("rrSelectedShipmentInfo");
+        if (preview) {
+            preview.classList.add("hidden");
+            preview.innerHTML = "";
+        }
+        rrFocusedDisruptionId = res.disruption?.id || null;
         await loadDisruptions();
-        showToast("Disruption logged and alternative partner suggested.");
+        showToast(
+            `Logged ${res.disruption.incident_code || "incident"} — suggested rescue: ${res.disruption.rescue_partner}`
+        );
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function confirmRescueAssignment(disruptionId, recIndex) {
+    const incident = rrDisruptionsCache.find((d) => d.id === disruptionId);
+    const rec = incident?.recommendations?.[recIndex];
+    if (!rec) {
+        showToast("Carrier recommendation no longer available.", true);
+        return;
+    }
+
+    try {
+        const res = await apiRequest(`/api/disruptions/${disruptionId}/assign`, {
+            method: "POST",
+            body: {
+                carrier_id: rec.carrier_id,
+                carrier_name: rec.carrier_name,
+                vehicle_code: rec.vehicle_code,
+                notes: `${rec.vehicle_type} (${rec.capacity_tonnes}t), ETA ${rec.eta_minutes}m`,
+            },
+        });
+        await loadDisruptions();
+        showToast(`Rescue confirmed: ${res.disruption.assigned_carrier_name} (${res.disruption.assigned_vehicle_code})`);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function updateDisruptionStatus(id, status, notes = "") {
+    try {
+        const res = await apiRequest("/api/disruptions/" + id, {
+            method: "PATCH",
+            body: { status, resolution_notes: notes },
+        });
+        await loadDisruptions();
+        showToast(`Incident ${res.disruption.incident_code || "#" + id} updated to ${status}.`);
     } catch (err) {
         showToast(err.message, true);
     }
 }
 
 async function resolveDisruption(id) {
+    const noteEl = document.getElementById(`rrResNote-${id}`);
+    const notes = noteEl ? noteEl.value.trim() : "";
+    await updateDisruptionStatus(id, "Resolved", notes || "Cleared and confirmed by operations.");
+}
+
+async function markDisruptionNotificationRead(notifId) {
     try {
-        await apiRequest("/api/disruptions/" + id, {
-            method: "PATCH",
-            body: { status: "Resolved" },
-        });
+        await apiRequest(`/api/disruptions/notifications/${notifId}/read`, { method: "POST", body: {} });
         await loadDisruptions();
-        showToast("Disruption resolved.");
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function markAllDisruptionNotificationsRead() {
+    try {
+        await apiRequest("/api/disruptions/notifications/read-all", { method: "POST", body: {} });
+        await loadDisruptions();
+        showToast("All ROUTERESCUE alerts marked as read.");
     } catch (err) {
         showToast(err.message, true);
     }
@@ -3551,6 +5101,10 @@ function openDisruptionFromRoute() {
         currentRoutePlan.routes[0];
     document.getElementById("disruptionRoute").value =
         `${currentRoutePlan.origin.name} → ${currentRoutePlan.destination.name}`;
+    const locEl = document.getElementById("disruptionLocation");
+    if (locEl) {
+        locEl.value = (chosen.waypoints && chosen.waypoints[0]) || currentRoutePlan.origin.name;
+    }
     document.getElementById("disruptionIssue").value =
         `${chosen.traffic.bottleneckNote} (${chosen.weather.condition})`;
     navigateToPage("routerescue");
@@ -3634,8 +5188,1627 @@ document.addEventListener("keydown", (event) => {
         closeShareModal();
         closeProviderProfile();
         closeLegModal();
+        closeRaiseComplaintModal();
         closeMobileSidebar();
     }
 });
 
 window.addEventListener("DOMContentLoaded", initAuth);
+
+/* ---------- CONNECT Ecosystem: Partner Onboarding, Direct Chat, Multi-RFQ, Projects & Analytics ---------- */
+
+function togglePartnerRegisterCard() {
+    const card = document.getElementById("partnerRegisterCard");
+    if (card) card.classList.toggle("hidden");
+}
+
+async function registerConnectPartner(event) {
+    event.preventDefault();
+    try {
+        const res = await apiRequest("/api/connect/register-partner", {
+            method: "POST",
+            body: {
+                name: document.getElementById("regPartnerName").value.trim(),
+                category: document.getElementById("regPartnerCategory").value,
+                location: document.getElementById("regPartnerLocation").value.trim(),
+                service: document.getElementById("regPartnerService").value.trim(),
+                gst_number: document.getElementById("regPartnerGst").value.trim(),
+                iec_licence: document.getElementById("regPartnerIec").value.trim(),
+                ports: document.getElementById("regPartnerPorts").value.trim(),
+                lanes: document.getElementById("regPartnerLanes").value.trim(),
+                price: document.getElementById("regPartnerPrice").value.trim() || "Request quote",
+                capacity_note: document.getElementById("regPartnerCapacity").value.trim(),
+            },
+        });
+        showToast(`Onboarded ${res.provider.name} (${res.provider.badge_level})`);
+        document.getElementById("partnerRegisterForm").reset();
+        togglePartnerRegisterCard();
+        await Promise.all([filterProviders(), loadConnectTabCounts()]);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function submitProviderRateCard(event, providerId) {
+    event.preventDefault();
+    try {
+        await apiRequest("/api/connect/rate-cards", {
+            method: "POST",
+            body: {
+                partner_id: providerId,
+                lane_from: document.getElementById("rcFrom").value.trim(),
+                lane_to: document.getElementById("rcTo").value.trim(),
+                amount: Number(document.getElementById("rcAmt").value),
+                unit: document.getElementById("rcUnit").value.trim(),
+                transit_days: Number(document.getElementById("rcDays").value),
+            },
+        });
+        showToast("Lane rate card published!");
+        await openProviderProfile(providerId);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function openConnectionChat(connId, partnerName) {
+    connectActiveChatConnId = connId;
+    document.getElementById("connectChatTitle").textContent = "Chat: " + partnerName;
+    document.getElementById("connectChatSub").textContent = "Connection #" + connId + " · Persistent direct messaging";
+    document.getElementById("connectChatSendBtn").disabled = false;
+    const thread = document.getElementById("connectChatThread");
+    thread.innerHTML = '<div class="skeleton-line"></div>';
+    try {
+        const data = await apiRequest(`/api/connect/connections/${connId}/messages`);
+        const msgs = data.messages || [];
+        if (!msgs.length) {
+            thread.innerHTML = `<p class="provider-meta">No messages yet with ${escapeHtml(partnerName)}. Start coordinating below.</p>`;
+            return;
+        }
+        thread.innerHTML = msgs
+            .map((m) => {
+                const isMine = currentUser && m.sender_id === currentUser.id;
+                return `
+                    <div class="connect-chat-bubble ${isMine ? "is-mine" : ""}">
+                        <div class="provider-head">
+                            <strong>${escapeHtml(m.sender_name)}</strong>
+                            <span class="badge badge-neutral">${escapeHtml(m.sender_role)}</span>
+                        </div>
+                        <p style="margin:4px 0;">${escapeHtml(m.body)}</p>
+                        <span class="provider-source-line">${escapeHtml(m.created_at)}</span>
+                    </div>
+                `;
+            })
+            .join("");
+        thread.scrollTop = thread.scrollHeight;
+    } catch (err) {
+        thread.innerHTML = renderEmptyState("Unable to load messages", err.message);
+    }
+}
+
+async function sendConnectionMessage(event) {
+    event.preventDefault();
+    if (!connectActiveChatConnId) {
+        showToast("Select a connection first.", true);
+        return;
+    }
+    const input = document.getElementById("connectChatInput");
+    const role = document.getElementById("connectChatRole").value;
+    const bodyText = input.value.trim();
+    if (!bodyText) return;
+    try {
+        await apiRequest(`/api/connect/connections/${connectActiveChatConnId}/messages`, {
+            method: "POST",
+            body: { body: bodyText, sender_role: role },
+        });
+        input.value = "";
+        const title = document.getElementById("connectChatTitle").textContent.replace(/^Chat:\s*/, "");
+        await openConnectionChat(connectActiveChatConnId, title);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+function populateMultiRfqSelectors() {
+    const erpSel = document.getElementById("multiRfqErpOrder");
+    const projSel = document.getElementById("multiRfqProject");
+    if (erpSel) {
+        erpSel.innerHTML =
+            '<option value="">Standalone RFQ (no ERP link)</option>' +
+            connectErpOrdersCache
+                .map(
+                    (o) =>
+                        `<option value="${o.id}">${escapeHtml(o.order_no)} · ${escapeHtml(o.material_type)} (${escapeHtml(o.weight_tonnes)}t · ${escapeHtml(o.pickup_address)} → ${escapeHtml(o.drop_address)})</option>`
+                )
+                .join("");
+    }
+    if (projSel) {
+        projSel.innerHTML =
+            '<option value="">None</option>' +
+            connectProjectsCache
+                .map((p) => `<option value="${p.id}">${escapeHtml(p.project_code)} · ${escapeHtml(p.title)}</option>`)
+                .join("");
+    }
+}
+
+function prefillRfqFromErp() {
+    const rawId = document.getElementById("multiRfqErpOrder")?.value;
+    if (!rawId) return;
+    const found = connectErpOrdersCache.find((o) => String(o.id) === String(rawId));
+    if (!found) return;
+    document.getElementById("multiRfqTitle").value = `ERP ${found.order_no}: ${found.material_type} Dispatch`;
+    document.getElementById("multiRfqOrigin").value = found.pickup_address;
+    document.getElementById("multiRfqDest").value = found.drop_address;
+    document.getElementById("multiRfqCargo").value = found.material_type;
+    document.getElementById("multiRfqWeight").value = found.weight_tonnes;
+}
+
+async function submitMultiRfq(event) {
+    event.preventDefault();
+    try {
+        const erpOrderVal = document.getElementById("multiRfqErpOrder").value;
+        const projVal = document.getElementById("multiRfqProject").value;
+        await apiRequest("/api/connect/rfqs", {
+            method: "POST",
+            body: {
+                erp_order_id: erpOrderVal ? Number(erpOrderVal) : null,
+                project_id: projVal ? Number(projVal) : null,
+                title: document.getElementById("multiRfqTitle").value.trim(),
+                origin: document.getElementById("multiRfqOrigin").value.trim(),
+                destination: document.getElementById("multiRfqDest").value.trim(),
+                cargo_type: document.getElementById("multiRfqCargo").value.trim(),
+                weight_tonnes: Number(document.getElementById("multiRfqWeight").value),
+                target_date: document.getElementById("multiRfqDate").value,
+                notes: document.getElementById("multiRfqNotes").value.trim(),
+                auto_invite: true,
+            },
+        });
+        showToast("Multi-Provider RFQ broadcast to matching partners!");
+        document.getElementById("connectMultiRfqForm").reset();
+        await Promise.all([loadMultiRfqs(), loadConnectTabCounts()]);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function loadMultiRfqs() {
+    const wrap = document.getElementById("connectMultiRfqList");
+    if (!wrap) return;
+    wrap.innerHTML = '<div class="skeleton-line"></div>';
+    try {
+        const data = await apiRequest("/api/connect/rfqs");
+        const rfqs = data.rfqs || [];
+        if (!rfqs.length) {
+            wrap.innerHTML = renderEmptyState("No Multi-RFQs yet", "Broadcast a Multi-Provider RFQ above to compare competing quotes side-by-side.");
+            return;
+        }
+        wrap.innerHTML = rfqs
+            .map((rfq) => {
+                const quotes = rfq.quotes || [];
+                const rowsHtml = quotes
+                    .map((q) => {
+                        const isLowest = q.id === rfq.lowest_quote_id;
+                        const isFastest = q.id === rfq.fastest_quote_id;
+                        const badges = [];
+                        if (isLowest) badges.push('<span class="badge badge-teal">Lowest Cost</span>');
+                        if (isFastest) badges.push('<span class="badge badge-amber">Fastest</span>');
+                        const acceptBtn =
+                            rfq.status === "Open"
+                                ? `<button type="button" class="btn btn-primary btn-sm" onclick="acceptRfqQuote(${q.id})">Accept &amp; Book</button>`
+                                : `<span class="badge ${statusBadgeClass(q.status)}">${escapeHtml(q.status)}</span>`;
+                        return `
+                            <tr class="${isLowest || q.status === "Accepted" ? "rfq-quote-highlight" : ""}">
+                                <td>
+                                    <strong>${escapeHtml(q.provider_name)}</strong><br>
+                                    <span style="font-size:11px; color:var(--text-muted);">${escapeHtml(q.provider_category)}</span>
+                                </td>
+                                <td class="mono"><strong>${formatINR(q.quoted_amount)}</strong><br><span style="font-size:11px; color:var(--text-muted);">${escapeHtml(q.rate_breakdown)}</span></td>
+                                <td class="mono">${escapeHtml(q.transit_days)} Day(s)</td>
+                                <td>${badges.join(" ") || '<span class="badge badge-neutral">Standard</span>'}</td>
+                                <td>${acceptBtn}</td>
+                            </tr>
+                        `;
+                    })
+                    .join("");
+                return `
+                    <div class="connect-project-card">
+                        <div class="provider-head">
+                            <div>
+                                <h4>${escapeHtml(rfq.title)}</h4>
+                                <p class="provider-meta">${escapeHtml(rfq.origin)} → ${escapeHtml(rfq.destination)} · ${escapeHtml(rfq.cargo_type)} (${escapeHtml(rfq.weight_tonnes)}t) · Dispatch ${escapeHtml(rfq.target_date)}${rfq.erp_order_no ? ` · ERP: <strong>${escapeHtml(rfq.erp_order_no)}</strong>` : ""}</p>
+                            </div>
+                            <span class="badge ${statusBadgeClass(rfq.status)}">${escapeHtml(rfq.status)}${rfq.shipment_id ? ` · Shipment #${rfq.shipment_id}` : ""}</span>
+                        </div>
+                        <div class="rp-table-wrap" style="margin-top:10px;">
+                            <table class="rp-table">
+                                <thead><tr><th>Provider</th><th>Quoted Freight</th><th>Transit</th><th>Highlight</th><th>Decision</th></tr></thead>
+                                <tbody>${rowsHtml || '<tr><td colspan="5">Awaiting quotes...</td></tr>'}</tbody>
+                            </table>
+                        </div>
+                    </div>
+                `;
+            })
+            .join("");
+    } catch (err) {
+        wrap.innerHTML = renderEmptyState("Unable to load Multi-RFQs", err.message);
+    }
+}
+
+async function acceptRfqQuote(quoteId) {
+    try {
+        const res = await apiRequest(`/api/connect/rfqs/quotes/${quoteId}/accept`, { method: "POST", body: {} });
+        const msg = res.erpOrder
+            ? `Booked Shipment #${res.shipment.id}! ERP ${res.erpOrder.order_no} landed cost updated to ${formatINR(res.erpOrder.landed_cost)}.`
+            : `Booked Shipment #${res.shipment.id} and initialized tracking!`;
+        showToast(msg);
+        await Promise.all([loadMultiRfqs(), loadConnectTabCounts(), loadConnectTrackingTab()]);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function loadConnectProjects() {
+    const wrap = document.getElementById("connectProjectsList");
+    if (!wrap) return;
+    wrap.innerHTML = '<div class="skeleton-line"></div>';
+    try {
+        const data = await apiRequest("/api/connect/projects");
+        const list = data.projects || [];
+        connectProjectsCache = list;
+        const countEl = document.getElementById("connectTabCountProjects");
+        if (countEl) countEl.textContent = list.length;
+        if (!list.length) {
+            wrap.innerHTML = renderEmptyState("No logistics projects yet", "Launch a multi-partner project on the left to coordinate milestones and budgets.");
+            return;
+        }
+        wrap.innerHTML = list
+            .map((p) => {
+                const msHtml = (p.milestones || [])
+                    .map(
+                        (m) => `
+                        <div class="connect-milestone-row">
+                            <div>
+                                <strong>${escapeHtml(m.title)}</strong>
+                                <div class="provider-source-line">${escapeHtml(m.assigned_role)} · ${escapeHtml(m.partner_name || "Unassigned")} · Due ${escapeHtml(m.due_date)}</div>
+                            </div>
+                            <select aria-label="Milestone status" onchange="updateMilestoneStatus(${m.id}, this.value)">
+                                <option value="Pending" ${m.status === "Pending" ? "selected" : ""}>Pending</option>
+                                <option value="In Progress" ${m.status === "In Progress" ? "selected" : ""}>In Progress</option>
+                                <option value="Completed" ${m.status === "Completed" ? "selected" : ""}>Completed</option>
+                                <option value="Delayed" ${m.status === "Delayed" ? "selected" : ""}>Delayed</option>
+                            </select>
+                        </div>
+                    `
+                    )
+                    .join("");
+                const expHtml = (p.expenses || []).length
+                    ? `<div class="provider-source-line" style="margin-top:8px;">Recorded Expenses: <strong>${formatINR(p.total_expenses)}</strong> / Budget ${formatINR(p.budget_inr)} (${p.expenses.length} entries)</div>`
+                    : `<div class="provider-source-line" style="margin-top:8px;">Expenses: <strong>₹0</strong> / Budget ${formatINR(p.budget_inr)}</div>`;
+                return `
+                    <div class="connect-project-card">
+                        <div class="provider-head">
+                            <div>
+                                <h4>${escapeHtml(p.project_code)} · ${escapeHtml(p.title)}</h4>
+                                <p class="provider-meta">${escapeHtml(p.origin)} → ${escapeHtml(p.destination)} · ${escapeHtml(p.cargo_type)} · Deadline ${escapeHtml(p.deadline)}</p>
+                            </div>
+                            <span class="badge ${statusBadgeClass(p.status)}">${escapeHtml(p.status)} (${p.completed_milestones}/${(p.milestones || []).length})</span>
+                        </div>
+                        ${msHtml}
+                        ${expHtml}
+                        <form class="grid-form" style="margin-top:10px;" onsubmit="submitExpenseForProject(event, ${p.id})">
+                            <div class="field-group"><input type="text" id="expDesc-${p.id}" placeholder="Expense item (e.g. CHA Port Fee)" required></div>
+                            <div class="field-group"><input type="number" id="expAmt-${p.id}" placeholder="Amount ₹" min="100" required></div>
+                            <div class="field-group"><button type="submit" class="btn btn-secondary btn-sm">+ Log Expense</button></div>
+                        </form>
+                    </div>
+                `;
+            })
+            .join("");
+    } catch (err) {
+        wrap.innerHTML = renderEmptyState("Unable to load projects", err.message);
+    }
+}
+
+async function submitConnectProject(event) {
+    event.preventDefault();
+    try {
+        const res = await apiRequest("/api/connect/projects", {
+            method: "POST",
+            body: {
+                title: document.getElementById("projTitle").value.trim(),
+                origin: document.getElementById("projOrigin").value.trim(),
+                destination: document.getElementById("projDest").value.trim(),
+                cargo_type: document.getElementById("projCargo").value.trim(),
+                budget_inr: Number(document.getElementById("projBudget").value || 0),
+                deadline: document.getElementById("projDeadline").value,
+                description: document.getElementById("projDesc").value.trim(),
+            },
+        });
+        showToast(`Project ${res.project.project_code} launched!`);
+        document.getElementById("connectProjectForm").reset();
+        await Promise.all([loadConnectProjects(), loadConnectTabCounts()]);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function updateMilestoneStatus(milestoneId, status) {
+    try {
+        await apiRequest(`/api/connect/milestones/${milestoneId}`, {
+            method: "PATCH",
+            body: { status },
+        });
+        showToast("Milestone updated to " + status);
+        await Promise.all([loadConnectProjects(), loadConnectTabCounts()]);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function submitExpenseForProject(event, projectId) {
+    event.preventDefault();
+    const descEl = document.getElementById(`expDesc-${projectId}`);
+    const amtEl = document.getElementById(`expAmt-${projectId}`);
+    try {
+        await apiRequest(`/api/connect/projects/${projectId}/expenses`, {
+            method: "POST",
+            body: {
+                category: "Project Logistics",
+                description: descEl.value.trim(),
+                amount_inr: Number(amtEl.value),
+            },
+        });
+        showToast("Project expense logged!");
+        await Promise.all([loadConnectProjects(), loadConnectTabCounts()]);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function loadConnectAnalytics() {
+    const kpiWrap = document.getElementById("connectAnalyticsKpis");
+    const perfWrap = document.getElementById("connectPerfReports");
+    const notifWrap = document.getElementById("connectNotificationsList");
+    const roleWrap = document.getElementById("connectRoleMatrix");
+    if (!kpiWrap) return;
+
+    try {
+        const data = await apiRequest("/api/connect/analytics");
+        const k = data.kpis || {};
+        const p = data.performance || {};
+        const notifs = data.notifications || [];
+        const roles = data.role_matrix || [];
+
+        const alertBadge = document.getElementById("connectTabCountAlerts");
+        if (alertBadge) alertBadge.textContent = data.unread_notifications ?? notifs.length;
+
+        kpiWrap.innerHTML = `
+            <div class="connect-mini-stat"><span>Active Connections</span><strong>${k.active_connections ?? 0}</strong></div>
+            <div class="connect-mini-stat"><span>Ongoing Projects</span><strong>${k.ongoing_projects ?? 0} / ${k.total_projects ?? 0}</strong></div>
+            <div class="connect-mini-stat"><span>Active Shipments</span><strong>${k.ongoing_shipments ?? 0}</strong></div>
+            <div class="connect-mini-stat"><span>Pending Customs</span><strong>${k.pending_customs ?? 0}</strong></div>
+            <div class="connect-mini-stat"><span>Total Logistics Spend</span><strong>${formatINR(k.total_logistics_expenses ?? 0)}</strong></div>
+        `;
+
+        perfWrap.innerHTML = `
+            <div class="profile-kv-grid" style="margin-bottom:14px;">
+                <div><span>On-Time Delivery Rate</span><strong>${escapeHtml(p.on_time_delivery_pct)}%</strong></div>
+                <div><span>Cost vs Quote Variance</span><strong>${escapeHtml(p.cost_vs_quote_variance_pct)}%</strong></div>
+                <div><span>Avg Partner Response</span><strong>${escapeHtml(p.avg_partner_response_hrs)} hrs</strong></div>
+                <div><span>Available Capacity</span><strong>${k.available_transporters ?? 0} Fleets · ${k.available_warehouses ?? 0} Warehouses · ${k.shipping_lines ?? 0} Lines</strong></div>
+            </div>
+            <div class="rp-table-wrap">
+                <table class="rp-table">
+                    <thead><tr><th>Top Verified Partner</th><th>Category</th><th>Badge</th><th>Rating</th></tr></thead>
+                    <tbody>
+                        ${(p.top_partners || [])
+                            .map(
+                                (tp) =>
+                                    `<tr><td><strong>${escapeHtml(tp.name)}</strong><br><span style="font-size:11px; color:var(--text-muted);">${escapeHtml(tp.location)}</span></td><td>${escapeHtml(tp.category)}</td><td><span class="badge badge-teal">${escapeHtml(tp.badge_level || "Verified")}</span></td><td class="mono">★ ${escapeHtml(tp.external_rating || "4.5")}</td></tr>`
+                            )
+                            .join("")}
+                    </tbody>
+                </table>
+            </div>
+        `;
+
+        notifWrap.innerHTML = notifs.length
+            ? notifs
+                  .map(
+                      (n) => `
+                    <div class="list-item" style="${n.is_read ? "opacity:0.72;" : "border-left:3px solid var(--accent-teal);"}">
+                        <div class="provider-head">
+                            <strong>${escapeHtml(n.title)}</strong>
+                            <span class="badge ${n.is_read ? "badge-neutral" : "badge-teal"}">${escapeHtml(n.category)}</span>
+                        </div>
+                        <p class="provider-meta">${escapeHtml(n.message)}</p>
+                        ${!n.is_read ? `<button type="button" class="btn btn-secondary btn-sm" onclick="markConnectNotificationRead(${n.id})">Mark Read</button>` : ""}
+                    </div>
+                `
+                  )
+                  .join("")
+            : renderEmptyState("No notifications", "Alerts for RFQs, milestones, and partner KYC appear here.");
+
+        roleWrap.innerHTML = roles
+            .map(
+                (r) => `
+                <article class="provider-card">
+                    <div>
+                        <div class="provider-head"><h4>${escapeHtml(r.role)}</h4><span class="badge badge-teal">RBAC Scope</span></div>
+                        <p class="provider-meta">${escapeHtml(r.scope)}</p>
+                    </div>
+                </article>
+            `
+            )
+            .join("");
+    } catch (err) {
+        kpiWrap.innerHTML = renderEmptyState("Unable to load analytics", err.message);
+    }
+}
+
+async function markConnectNotificationRead(notifId) {
+    try {
+        await apiRequest(`/api/connect/notifications/${notifId}/read`, { method: "POST", body: {} });
+        await loadConnectAnalytics();
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+/* ---------- COMPLAINTS & DISPUTE MANAGEMENT ---------- */
+
+let cmpListCache = [];
+let cmpShipmentsCache = [];
+let cmpActiveComplaintId = null;
+let cmpSearchTimer = null;
+
+function debouncedLoadComplaints() {
+    clearTimeout(cmpSearchTimer);
+    cmpSearchTimer = setTimeout(() => loadComplaints(), 220);
+}
+
+function resetComplaintFilters() {
+    const ids = {
+        cmpSearch: "",
+        cmpFilterCategory: "all",
+        cmpFilterStatus: "all",
+        cmpFilterPriority: "all",
+        cmpFilterDate: "",
+    };
+    Object.entries(ids).forEach(([id, val]) => {
+        const el = document.getElementById(id);
+        if (el) el.value = val;
+    });
+    loadComplaints();
+}
+
+async function loadComplaints() {
+    const wrap = document.getElementById("complaintsTableWrap");
+    if (!wrap) return;
+    wrap.innerHTML = '<div class="skeleton-line"></div>';
+
+    const params = new URLSearchParams();
+    const search = (document.getElementById("cmpSearch")?.value || "").trim();
+    const category = document.getElementById("cmpFilterCategory")?.value || "all";
+    const status = document.getElementById("cmpFilterStatus")?.value || "all";
+    const priority = document.getElementById("cmpFilterPriority")?.value || "all";
+    const dateVal = document.getElementById("cmpFilterDate")?.value || "";
+    if (search) params.set("search", search);
+    if (category !== "all") params.set("category", category);
+    if (status !== "all") params.set("status", status);
+    if (priority !== "all") params.set("priority", priority);
+    if (dateVal) params.set("date", dateVal);
+
+    try {
+        const data = await apiRequest("/api/complaints" + (params.toString() ? "?" + params.toString() : ""));
+        cmpListCache = data.complaints || [];
+        cmpShipmentsCache = data.shipments || [];
+        const stats = data.stats || {};
+
+        document.getElementById("cmpStatTotal").textContent = stats.total ?? 0;
+        document.getElementById("cmpStatPending").textContent = stats.pending ?? 0;
+        document.getElementById("cmpStatInProgress").textContent = stats.in_progress ?? 0;
+        document.getElementById("cmpStatResolved").textContent = stats.resolved ?? 0;
+
+        const navBadge = document.getElementById("navComplaintsBadge");
+        if (navBadge) {
+            const openCnt = (stats.pending ?? 0) + (stats.in_progress ?? 0);
+            navBadge.textContent = openCnt;
+            navBadge.classList.toggle("hidden", openCnt === 0);
+        }
+
+        const tableBadge = document.getElementById("cmpTableCountBadge");
+        if (tableBadge) {
+            tableBadge.textContent = `${cmpListCache.length} ${cmpListCache.length === 1 ? "Record" : "Records"}`;
+        }
+
+        const shipSel = document.getElementById("newCmpShipmentId");
+        if (shipSel) {
+            shipSel.innerHTML =
+                '<option value="">Select linked shipment (optional)</option>' +
+                cmpShipmentsCache
+                    .map((s) => `<option value="${s.id}">#${s.id} · ${escapeHtml(s.route)} (${escapeHtml(s.status)})</option>`)
+                    .join("");
+        }
+
+        if (!cmpListCache.length) {
+            wrap.innerHTML = renderEmptyState(
+                "No complaints found",
+                "Adjust filters or click Raise a Complaint to register a new shipment or partner dispute."
+            );
+            return;
+        }
+
+        wrap.innerHTML = `
+            <div class="rp-table-wrap">
+                <table class="rp-table">
+                    <thead>
+                        <tr>
+                            <th>Complaint ID</th>
+                            <th>Category</th>
+                            <th>Raised By</th>
+                            <th>Against</th>
+                            <th>Related Shipment ID</th>
+                            <th>Date Filed</th>
+                            <th>Priority</th>
+                            <th>Current Status</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${cmpListCache
+                            .map((c) => {
+                                const filedDate = String(c.created_at || "").slice(0, 10);
+                                const escTag = c.is_escalated ? ` <span class="badge badge-danger">Escalated</span>` : "";
+                                return `
+                                    <tr class="cmp-row-clickable" onclick="openComplaintDetail(${c.id})">
+                                        <td class="mono"><strong>${escapeHtml(c.complaint_code)}</strong>${escTag}<br><span style="font-size:11px; color:var(--text-muted);">${escapeHtml(c.title)}</span></td>
+                                        <td>${escapeHtml(c.category)}</td>
+                                        <td>${escapeHtml(c.raised_by_name)}<br><span style="font-size:11px; color:var(--text-muted);">${escapeHtml(c.raised_by_role)}</span></td>
+                                        <td><strong>${escapeHtml(c.against_party)}</strong>${c.against_name ? `<br><span style="font-size:11px; color:var(--text-muted);">${escapeHtml(c.against_name)}</span>` : ""}</td>
+                                        <td class="mono">${escapeHtml(c.shipment_ref || (c.shipment_id ? "SHP-" + c.shipment_id : "—"))}</td>
+                                        <td class="mono">${escapeHtml(filedDate)}</td>
+                                        <td><span class="badge ${statusBadgeClass(c.priority)}">${escapeHtml(c.priority)}</span></td>
+                                        <td><span class="badge ${statusBadgeClass(c.status)}">${escapeHtml(c.status)}</span></td>
+                                        <td><button type="button" class="btn btn-primary btn-sm" onclick="event.stopPropagation(); openComplaintDetail(${c.id})">View Details</button></td>
+                                    </tr>
+                                `;
+                            })
+                            .join("")}
+                    </tbody>
+                </table>
+            </div>
+        `;
+    } catch (err) {
+        wrap.innerHTML = renderEmptyState("Unable to load complaints", err.message);
+        showToast(err.message, true);
+    }
+}
+
+function openRaiseComplaintModal() {
+    const modal = document.getElementById("raiseComplaintModal");
+    if (modal) modal.classList.remove("hidden");
+}
+
+function closeRaiseComplaintModal() {
+    const modal = document.getElementById("raiseComplaintModal");
+    if (modal) modal.classList.add("hidden");
+}
+
+function handleRaiseComplaintBackdrop(event) {
+    if (event.target.id === "raiseComplaintModal") {
+        closeRaiseComplaintModal();
+    }
+}
+
+function syncComplaintShipmentRef() {
+    const sel = document.getElementById("newCmpShipmentId");
+    const refEl = document.getElementById("newCmpShipmentRef");
+    if (!sel || !refEl) return;
+    const found = cmpShipmentsCache.find((s) => String(s.id) === String(sel.value));
+    if (found) {
+        refEl.value = `SHP-${found.id} (${found.route})`;
+    }
+}
+
+async function submitNewComplaint(event) {
+    event.preventDefault();
+    const fileInput = document.getElementById("newCmpFile");
+    let file_name = "";
+    let mime_type = "";
+    let content_base64 = "";
+
+    if (fileInput && fileInput.files && fileInput.files[0]) {
+        const file = fileInput.files[0];
+        if (file.size > 1_500_000) {
+            showToast("Attachment exceeds 1.5 MB limit.", true);
+            return;
+        }
+        file_name = file.name;
+        mime_type = file.type || "application/octet-stream";
+        content_base64 = await readFileAsBase64(file);
+    }
+
+    const payload = {
+        category: document.getElementById("newCmpCategory").value,
+        priority: document.getElementById("newCmpPriority").value,
+        shipment_id: document.getElementById("newCmpShipmentId").value || null,
+        shipment_ref: document.getElementById("newCmpShipmentRef").value.trim(),
+        against_party: document.getElementById("newCmpAgainstParty").value,
+        against_name: document.getElementById("newCmpAgainstName").value.trim(),
+        title: document.getElementById("newCmpTitle").value.trim(),
+        description: document.getElementById("newCmpDescription").value.trim(),
+        file_name,
+        mime_type,
+        content_base64,
+    };
+
+    try {
+        const res = await apiRequest("/api/complaints", { method: "POST", body: payload });
+        document.getElementById("raiseComplaintForm").reset();
+        closeRaiseComplaintModal();
+        await loadComplaints();
+        showToast(`Complaint ${res.complaint.complaint_code} created!`);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function openComplaintDetail(complaintId) {
+    cmpActiveComplaintId = complaintId;
+    document.getElementById("complaintsListView").classList.add("hidden");
+    document.getElementById("complaintDetailView").classList.remove("hidden");
+    try {
+        const data = await apiRequest(`/api/complaints/${complaintId}`);
+        renderComplaintDetail(data);
+    } catch (err) {
+        showToast(err.message, true);
+        closeComplaintDetail();
+    }
+}
+
+function closeComplaintDetail() {
+    cmpActiveComplaintId = null;
+    document.getElementById("complaintDetailView").classList.add("hidden");
+    document.getElementById("complaintsListView").classList.remove("hidden");
+    loadComplaints();
+}
+
+function renderComplaintDetail(data) {
+    const c = data.complaint;
+    const evidence = data.evidence || [];
+    const timeline = data.timeline || [];
+    const isAdmin = currentUser && currentUser.role === "admin";
+
+    const badges = [
+        `<span class="badge badge-neutral mono">${escapeHtml(c.complaint_code)}</span>`,
+        `<span class="badge badge-teal">${escapeHtml(c.category)}</span>`,
+        `<span class="badge ${statusBadgeClass(c.priority)}">${escapeHtml(c.priority)} Priority</span>`,
+        `<span class="badge ${statusBadgeClass(c.status)}">${escapeHtml(c.status)}</span>`,
+    ];
+    if (c.is_escalated) {
+        badges.push('<span class="badge badge-danger">ESCALATED</span>');
+    }
+    document.getElementById("cmpDetailBadges").innerHTML = badges.join("");
+    document.getElementById("cmpDetailTitle").textContent = c.title;
+    document.getElementById("cmpDetailSubtitle").textContent =
+        `Filed on ${String(c.created_at || "").slice(0, 19).replace("T", " ")} · Last updated ${String(c.updated_at || "").slice(0, 19).replace("T", " ")}`;
+
+    document.getElementById("cmpDetailInfoGrid").innerHTML = `
+        <div><span>Complaint ID</span><strong class="mono">${escapeHtml(c.complaint_code)}</strong></div>
+        <div><span>Current Status</span><strong>${escapeHtml(c.status)}</strong></div>
+        <div><span>Raised By</span><strong>${escapeHtml(c.raised_by_name)} (${escapeHtml(c.raised_by_role)})</strong></div>
+        <div><span>Against</span><strong>${escapeHtml(c.against_party)}${c.against_name ? " · " + escapeHtml(c.against_name) : ""}</strong></div>
+        <div><span>Related Shipment</span><strong class="mono">${escapeHtml(c.shipment_ref || "Unlinked")}</strong></div>
+        <div><span>Assigned Party / Person</span><strong>${escapeHtml(c.assigned_to)}</strong></div>
+        <div><span>Date of Submission</span><strong class="mono">${escapeHtml(String(c.created_at || "").slice(0, 10))}</strong></div>
+        <div><span>Escalation Status</span><strong>${c.is_escalated ? "Escalated (" + escapeHtml(c.escalation_reason) + ")" : "Standard SLA"}</strong></div>
+    `;
+
+    document.getElementById("cmpDetailDesc").textContent = c.description;
+
+    const resBox = document.getElementById("cmpDetailResolutionBox");
+    if (c.resolution_summary) {
+        resBox.classList.remove("hidden");
+        resBox.innerHTML = `<strong>Resolution / Admin Summary:</strong> ${escapeHtml(c.resolution_summary)}${c.resolved_at ? ` <span class="mono" style="font-size:11px;">(${escapeHtml(c.resolved_at)})</span>` : ""}`;
+    } else {
+        resBox.classList.add("hidden");
+        resBox.innerHTML = "";
+    }
+
+    const evWrap = document.getElementById("cmpEvidenceList");
+    evWrap.innerHTML = evidence.length
+        ? evidence
+              .map(
+                  (e) => `
+                <div class="cmp-evidence-item">
+                    <div>
+                        <strong>${escapeHtml(e.doc_label)}</strong> — ${escapeHtml(e.file_name)}
+                        <div class="provider-source-line">Uploaded by ${escapeHtml(e.uploaded_by_name)} · ${(e.file_size / 1024).toFixed(1)} KB · ${escapeHtml(e.created_at)}</div>
+                    </div>
+                    <a href="/api/complaints/${c.id}/evidence/${e.id}/download" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">Download</a>
+                </div>
+            `
+              )
+              .join("")
+        : `<p class="provider-meta">No supporting files uploaded yet.</p>`;
+
+    const tlWrap = document.getElementById("cmpTimelineList");
+    tlWrap.innerHTML = timeline.length
+        ? timeline
+              .map(
+                  (t) => `
+                <div class="connect-chat-bubble ${t.entry_type === "Escalation" ? "" : t.entry_type === "Resolution" || t.entry_type === "Status Update" ? "is-mine" : ""}">
+                    <div class="provider-head">
+                        <strong>${escapeHtml(t.sender_name)} (${escapeHtml(t.sender_role)})</strong>
+                        <span class="badge ${t.entry_type === "Escalation" ? "badge-danger" : t.entry_type === "Resolution" ? "badge-green" : t.entry_type === "Evidence" ? "badge-amber" : "badge-teal"}">${escapeHtml(t.entry_type)}</span>
+                    </div>
+                    <p style="margin:4px 0;">${escapeHtml(t.body)}</p>
+                    <span class="provider-source-line">${escapeHtml(t.created_at)}</span>
+                </div>
+            `
+              )
+              .join("")
+        : `<p class="provider-meta">No activity logged yet.</p>`;
+    tlWrap.scrollTop = tlWrap.scrollHeight;
+
+    const adminPanel = document.getElementById("cmpAdminPanel");
+    if (adminPanel) {
+        adminPanel.classList.toggle("hidden", !isAdmin);
+        if (isAdmin) {
+            document.getElementById("cmpAdminStatus").value = c.status;
+            document.getElementById("cmpAdminAssigned").value = c.assigned_to || "";
+            document.getElementById("cmpAdminResolution").value = c.resolution_summary || "";
+        }
+    }
+
+    const escBox = document.getElementById("cmpEscalateBox");
+    const escBtn = document.getElementById("cmpEscalateBtn");
+    if (escBox && escBtn) {
+        const closed = c.status === "Resolved" || c.status === "Rejected";
+        escBox.classList.toggle("hidden", closed);
+        escBtn.disabled = Boolean(c.is_escalated);
+        escBtn.textContent = c.is_escalated ? "Already Escalated" : "Escalate Case";
+    }
+}
+
+async function sendComplaintMessage(event) {
+    event.preventDefault();
+    if (!cmpActiveComplaintId) return;
+    const msgEl = document.getElementById("cmpMsgBody");
+    const roleEl = document.getElementById("cmpMsgRole");
+    try {
+        const data = await apiRequest(`/api/complaints/${cmpActiveComplaintId}/messages`, {
+            method: "POST",
+            body: { body: msgEl.value.trim(), sender_role: roleEl.value },
+        });
+        msgEl.value = "";
+        renderComplaintDetail(data);
+        showToast("Message posted to complaint record.");
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function uploadAdditionalEvidence(event) {
+    event.preventDefault();
+    if (!cmpActiveComplaintId) return;
+    const label = document.getElementById("cmpExtraEvLabel").value.trim();
+    const fileInput = document.getElementById("cmpExtraEvFile");
+    if (!fileInput.files || !fileInput.files[0]) {
+        showToast("Please select a file.", true);
+        return;
+    }
+    const file = fileInput.files[0];
+    if (file.size > 1_500_000) {
+        showToast("File exceeds 1.5 MB limit.", true);
+        return;
+    }
+    try {
+        const content_base64 = await readFileAsBase64(file);
+        const data = await apiRequest(`/api/complaints/${cmpActiveComplaintId}/evidence`, {
+            method: "POST",
+            body: {
+                doc_label: label,
+                file_name: file.name,
+                mime_type: file.type || "application/octet-stream",
+                content_base64,
+            },
+        });
+        document.getElementById("cmpAddEvidenceForm").reset();
+        renderComplaintDetail(data);
+        showToast("Supporting evidence uploaded.");
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function escalateActiveComplaint(event) {
+    event.preventDefault();
+    if (!cmpActiveComplaintId) return;
+    const reason = document.getElementById("cmpEscalateReason").value.trim();
+    try {
+        const data = await apiRequest(`/api/complaints/${cmpActiveComplaintId}/escalate`, {
+            method: "POST",
+            body: { reason },
+        });
+        document.getElementById("cmpEscalateForm").reset();
+        renderComplaintDetail(data);
+        showToast("Complaint escalated to Senior Escalation Panel!");
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function adminUpdateComplaint(event) {
+    event.preventDefault();
+    if (!cmpActiveComplaintId) return;
+    try {
+        const data = await apiRequest(`/api/complaints/${cmpActiveComplaintId}`, {
+            method: "PATCH",
+            body: {
+                status: document.getElementById("cmpAdminStatus").value,
+                assigned_to: document.getElementById("cmpAdminAssigned").value.trim(),
+                resolution_summary: document.getElementById("cmpAdminResolution").value.trim(),
+            },
+        });
+        renderComplaintDetail(data);
+        showToast("Complaint status updated to " + data.complaint.status);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+/* ---------- CO&CO (Operational Coordination & Shared Activity Dashboard) ---------- */
+
+let cocoTasksCache = [];
+
+async function loadCocoCoordination() {
+    const listWrap = document.getElementById("cocoTasksList");
+    const banner = document.getElementById("cocoConflictBanner");
+    if (!listWrap) return;
+    listWrap.innerHTML = '<div class="skeleton-line"></div>';
+
+    const params = new URLSearchParams();
+    const st = document.getElementById("cocoFilterStatus")?.value || "all";
+    const conf = document.getElementById("cocoConflictsOnly")?.checked ? "1" : "0";
+    if (st !== "all") params.set("status", st);
+    if (conf === "1") params.set("conflicts_only", "1");
+
+    try {
+        await populateConnectProviderSelects();
+        const [coordData, shipData] = await Promise.all([
+            apiRequest("/api/coco/coordination" + (params.toString() ? "?" + params.toString() : "")),
+            apiRequest("/api/shipments"),
+        ]);
+        cocoTasksCache = coordData.tasks || [];
+
+        const pSel = document.getElementById("cocoPartnerSel");
+        if (pSel) {
+            pSel.innerHTML =
+                '<option value="">Select partner</option>' +
+                connectAllProviders
+                    .filter((p) => p.category !== "Electrical Business")
+                    .slice(0, 40)
+                    .map((p) => `<option value="${p.id}">${escapeHtml(p.name)} (${escapeHtml(p.category)})</option>`)
+                    .join("");
+        }
+        const sSel = document.getElementById("cocoShipmentSel");
+        if (sSel) {
+            sSel.innerHTML =
+                '<option value="">None</option>' +
+                (shipData.shipments || [])
+                    .map((s) => `<option value="${s.id}">#${s.id} · ${escapeHtml(s.route)} (${escapeHtml(s.status)})</option>`)
+                    .join("");
+        }
+
+        const conflicts = coordData.conflicts_count ?? 0;
+        const pendingApp = coordData.pending_approvals_count ?? 0;
+        if (banner) {
+            if (conflicts > 0 || pendingApp > 0) {
+                banner.classList.remove("hidden");
+                banner.innerHTML = `
+                    <div>
+                        <strong>COORDINATION ATTENTION NEEDED:</strong>
+                        <strong>${conflicts}</strong> scheduling conflict(s) detected and <strong>${pendingApp}</strong> pending approval(s).
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('cocoConflictsOnly').checked = true; loadCocoCoordination();">Inspect Conflicts</button>
+                `;
+            } else {
+                banner.classList.add("hidden");
+                banner.innerHTML = "";
+            }
+        }
+
+        if (!cocoTasksCache.length) {
+            listWrap.innerHTML = renderEmptyState("No coordination tasks", "Schedule a pickup/delivery or warehouse bay task on the left.");
+            return;
+        }
+
+        const statuses = ["Scheduled", "In Progress", "Handover Pending", "Handed Over", "Completed", "Blocked"];
+        const approvals = ["Pending", "Approved", "Rejected"];
+
+        listWrap.innerHTML = cocoTasksCache
+            .map(
+                (t) => `
+                <article class="coco-task-card ${t.conflict_flag ? "has-conflict" : ""}">
+                    <div class="provider-head">
+                        <div>
+                            <h4>${escapeHtml(t.task_code)} · ${escapeHtml(t.title)}</h4>
+                            <p class="provider-meta">
+                                ${escapeHtml(t.task_type)} · Partner: <strong>${escapeHtml(t.partner_name)}</strong> · Coordinator: <strong>${escapeHtml(t.assigned_to)}</strong>
+                            </p>
+                        </div>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                            ${t.conflict_flag ? '<span class="badge badge-danger">Schedule Conflict</span>' : ""}
+                            <span class="badge ${statusBadgeClass(t.approval_status)}">${escapeHtml(t.approval_status)}</span>
+                            <span class="badge ${statusBadgeClass(t.status)}">${escapeHtml(t.status)}</span>
+                        </div>
+                    </div>
+                    <p class="provider-meta" style="margin:6px 0;">
+                        Facility: <strong>${escapeHtml(t.warehouse_name || t.location)}</strong> ${t.warehouse_slot ? `(${escapeHtml(t.warehouse_slot)})` : ""} ·
+                        Window: <span class="mono">${escapeHtml(t.pickup_time)} → ${escapeHtml(t.delivery_time)}</span>
+                        ${t.transporter_schedule ? `<br>Fleet Run: ${escapeHtml(t.transporter_schedule)}` : ""}
+                    </p>
+                    ${t.conflict_reason ? `<p style="font-size:12px; color:#c2410c; margin-bottom:6px;"><strong>Conflict:</strong> ${escapeHtml(t.conflict_reason)}</p>` : ""}
+                    ${t.handover_notes ? `<p style="font-size:12.5px; margin-bottom:8px;"><em>Handover Note:</em> ${escapeHtml(t.handover_notes)}</p>` : ""}
+                    <div class="item-actions">
+                        <select class="rr-compact-select" aria-label="Task status" onchange="updateCocoTask(${t.id}, { status: this.value })">
+                            ${statuses.map((s) => `<option value="${s}" ${t.status === s ? "selected" : ""}>Status: ${s}</option>`).join("")}
+                        </select>
+                        <select class="rr-compact-select" aria-label="Approval status" onchange="updateCocoTask(${t.id}, { approval_status: this.value })">
+                            ${approvals.map((a) => `<option value="${a}" ${t.approval_status === a ? "selected" : ""}>Approval: ${a}</option>`).join("")}
+                        </select>
+                        <input type="text" id="cocoNote-${t.id}" class="rr-compact-select" style="flex:1; min-width:150px;" placeholder="Add handover update..." value="${escapeHtml(t.handover_notes || "")}">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="updateCocoTask(${t.id}, { handover_notes: document.getElementById('cocoNote-${t.id}').value.trim() })">Save Handover</button>
+                    </div>
+                </article>
+            `
+            )
+            .join("");
+    } catch (err) {
+        listWrap.innerHTML = renderEmptyState("Unable to load coordination tasks", err.message);
+    }
+}
+
+async function submitCocoTask(event) {
+    event.preventDefault();
+    const pVal = document.getElementById("cocoPartnerSel").value;
+    const sVal = document.getElementById("cocoShipmentSel").value;
+    try {
+        const res = await apiRequest("/api/coco/coordination", {
+            method: "POST",
+            body: {
+                title: document.getElementById("cocoTaskTitle").value.trim(),
+                task_type: document.getElementById("cocoTaskType").value,
+                partner_id: pVal ? Number(pVal) : null,
+                shipment_id: sVal ? Number(sVal) : null,
+                assigned_to: document.getElementById("cocoAssignedTo").value.trim(),
+                location: document.getElementById("cocoLocation").value.trim(),
+                warehouse_name: document.getElementById("cocoWarehouseName").value.trim(),
+                warehouse_slot: document.getElementById("cocoWarehouseSlot").value.trim(),
+                transporter_schedule: document.getElementById("cocoTransporterSched").value.trim(),
+                pickup_time: document.getElementById("cocoPickupTime").value,
+                delivery_time: document.getElementById("cocoDeliveryTime").value,
+                handover_notes: document.getElementById("cocoNotes").value.trim(),
+            },
+        });
+        document.getElementById("cocoScheduleForm").reset();
+        await Promise.all([loadCocoCoordination(), loadConnectTabCounts()]);
+        showToast(
+            res.task.conflict_flag
+                ? `${res.task.task_code} scheduled with CONFLICT warning!`
+                : `${res.task.task_code} scheduled cleanly.`
+        );
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function updateCocoTask(taskId, overrides) {
+    try {
+        const res = await apiRequest(`/api/coco/coordination/${taskId}`, {
+            method: "PATCH",
+            body: overrides,
+        });
+        await Promise.all([loadCocoCoordination(), loadConnectTabCounts()]);
+        showToast(`Updated ${res.task.task_code} (${res.task.status})`);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function loadCocoActivity() {
+    const kpiWrap = document.getElementById("cocoSharedKpis");
+    const upWrap = document.getElementById("cocoUpcomingList");
+    const notifWrap = document.getElementById("cocoNotificationsFeed");
+    const recWrap = document.getElementById("cocoRecentFeed");
+    if (!kpiWrap) return;
+
+    try {
+        const data = await apiRequest("/api/coco/activity");
+        const st = data.stats || {};
+        kpiWrap.innerHTML = `
+            <div class="connect-mini-stat"><span>Connection Requests</span><strong>${st.pending_connections ?? 0}</strong></div>
+            <div class="connect-mini-stat"><span>Active Partnerships</span><strong>${st.active_partnerships ?? 0}</strong></div>
+            <div class="connect-mini-stat"><span>Ongoing Tasks</span><strong>${st.ongoing_tasks ?? 0}</strong></div>
+            <div class="connect-mini-stat"><span>Pending Approvals</span><strong>${st.pending_approvals ?? 0}</strong></div>
+            <div class="connect-mini-stat"><span>Schedule Conflicts</span><strong style="color:${(st.conflicts_count ?? 0) > 0 ? "#dc2626" : "inherit"};">${st.conflicts_count ?? 0}</strong></div>
+        `;
+
+        const upcoming = data.upcoming_schedules || [];
+        upWrap.innerHTML = upcoming.length
+            ? upcoming
+                  .map(
+                      (u) => `
+                    <div class="list-item">
+                        <div class="provider-head">
+                            <strong>${escapeHtml(u.task_code)} · ${escapeHtml(u.title)}</strong>
+                            <span class="badge ${u.conflict_flag ? "badge-danger" : statusBadgeClass(u.approval_status)}">${u.conflict_flag ? "Conflict" : escapeHtml(u.approval_status)}</span>
+                        </div>
+                        <p class="provider-meta">${escapeHtml(u.partner_name)} · ${escapeHtml(u.warehouse_slot || u.location)} · <span class="mono">${escapeHtml(u.pickup_time)}</span></p>
+                    </div>
+                `
+                  )
+                  .join("")
+            : renderEmptyState("No upcoming schedules", "Create tasks in Operational Coordination to track schedules here.");
+
+        const notifs = data.notifications || [];
+        notifWrap.innerHTML = notifs.length
+            ? notifs
+                  .slice(0, 5)
+                  .map(
+                      (n) => `
+                    <div class="rr-notif-item ${!n.is_read ? "is-unread" : ""}" style="margin-bottom:8px; ${n.is_read ? "opacity:0.72;" : ""}">
+                        <div class="provider-head">
+                            <strong>${escapeHtml(n.title)}</strong>
+                            <span class="badge ${n.category === "Conflict Alert" ? "badge-danger" : "badge-teal"}">${escapeHtml(n.category)}</span>
+                        </div>
+                        <p style="margin:4px 0;">${escapeHtml(n.message)}</p>
+                        ${!n.is_read ? `<button type="button" class="btn btn-secondary btn-sm" onclick="markCocoNotificationRead(${n.id})">Mark Read</button>` : ""}
+                    </div>
+                `
+                  )
+                  .join("")
+            : `<p class="provider-meta">No CO&amp;CO notifications yet.</p>`;
+
+        const recent = data.recent_activities || [];
+        recWrap.innerHTML = recent.length
+            ? recent
+                  .map(
+                      (a) => `
+                    <div style="font-size:12.5px; padding:6px 0; border-bottom:1px dashed #e2e8f0;">
+                        <strong>[${escapeHtml(a.type)}]</strong> ${escapeHtml(a.title)} — <span style="color:var(--text-muted);">${escapeHtml(a.detail)}</span>
+                    </div>
+                `
+                  )
+                  .join("")
+            : `<p class="provider-meta">No recent partnership activity.</p>`;
+    } catch (err) {
+        kpiWrap.innerHTML = renderEmptyState("Unable to load CO&CO activity", err.message);
+    }
+}
+
+async function markCocoNotificationRead(notifId) {
+    try {
+        await apiRequest(`/api/coco/notifications/${notifId}/read`, { method: "POST", body: {} });
+        await Promise.all([loadCocoActivity(), loadConnectTabCounts()]);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function markAllCocoNotificationsRead() {
+    try {
+        await apiRequest("/api/coco/notifications/read-all", { method: "POST", body: {} });
+        await Promise.all([loadCocoActivity(), loadConnectTabCounts()]);
+        showToast("All CO&CO alerts marked read.");
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+/* ---------- Whole-Website Localization (English / हिंदी / मराठी) ---------- */
+
+let siteLang = (typeof localStorage !== "undefined" && localStorage.getItem("relay360_lang")) || "en";
+let isTranslatingDom = false;
+let siteTranslationQueued = false;
+let siteDomObserver = null;
+
+const SITE_I18N = {
+    hi: {
+        // Auth Gate
+        "FREIGHT COMMAND SYSTEM": "फ्रेट कमांड सिस्टम",
+        "Move cargo smarter across every corridor.": "हर कॉरिडोर पर माल को अधिक स्मार्ट तरीके से भेजें।",
+        "Discover verified transporters, pool partial loads on shared vehicles, coordinate milestones, and resolve route disruptions from one unified command deck.": "सत्यापित ट्रांसपोर्टर खोजें, साझा वाहनों पर लोड मिलाएं, मील के पत्थर समन्वित करें और एक ही कमांड डेस्क से मार्ग बाधाओं का समाधान करें।",
+        "Access your workspace": "अपने कार्यक्षेत्र में प्रवेश करें",
+        "Sign in with your business account or create one in seconds.": "अपने व्यावसायिक खाते से साइन इन करें या कुछ सेकंड में नया खाता बनाएं।",
+        "Sign In": "साइन इन",
+        "Create Account": "खाता बनाएं",
+        "Work Email": "कार्य ईमेल",
+        "Password": "पासवर्ड",
+        "Sign In to Dashboard": "डैशबोर्ड में साइन इन करें",
+        "Full Name": "पूरा नाम",
+        "Business / Company Name": "व्यवसाय / कंपनी का नाम",
+        "Account Role": "खाता भूमिका",
+        "Business Exporter": "व्यावसायिक निर्यातक",
+        "Truck Operator": "ट्रक ऑपरेटर",
+
+        // Sidebar & Topbar
+        "Command": "कमांड",
+        "Overview": "अवलोकन",
+        "1 · Plan & Dispatch": "1 · योजना और प्रेषण",
+        "ROUTE PLANNER": "रूट प्लानर",
+        "CO&CO": "CO&CO हब",
+        "LOOP LOAD": "लूप लोड",
+        "2 · Monitor & Rescue": "2 · निगरानी और बचाव",
+        "TELEMETRY": "टेलीमेट्री",
+        "ROUTERESCUE": "रूटरेस्क्यू",
+        "3 · Resolution & Insights": "3 · समाधान और अंतर्दृष्टि",
+        "COMPLAINTS": "शिकायतें",
+        "INSIGHTS": "इनसाइट्स",
+        "API & SQLITE SYNCED": "API और SQLITE सिंक",
+        "Authenticated session active. All cargo, quotes, and shipments persist in real time.": "प्रमाणित सत्र सक्रिय है। सभी कार्गो, कोटेशन और शिपमेंट रीयल टाइम में सहेजे जाते हैं।",
+        "Logout": "लॉग आउट",
+        "Dashboard Overview": "डैशबोर्ड अवलोकन",
+        "Operations Deck": "संचालन डेक",
+        "Smart Route Planner": "स्मार्ट रूट प्लानर",
+        "Route Optimization & Live Map": "मार्ग अनुकूलन और लाइव मैप",
+        "CO&CO Collaboration Hub": "CO&CO सहयोग हब",
+        "Connect & Coordinate": "कनेक्ट और कोऑर्डिनेट",
+        "LOOP LOAD Chaining": "लूप लोड चेनिंग",
+        "Return-Load Loops": "रिटर्न-लोड लूप",
+        "Weather & Vehicle Telemetry": "मौसम और वाहन टेलीमेट्री",
+        "Live IoT Sensors": "लाइव IoT सेंसर",
+        "Disruption Management": "बाधा प्रबंधन",
+        "ROUTERESCUE Triage": "रूटरेस्क्यू ट्राइएज",
+        "Complaints & Dispute Management": "शिकायत और विवाद प्रबंधन",
+        "LoadLoop Resolution Desk": "लोडलूप समाधान डेस्क",
+        "Business Insights": "व्यावसायिक अंतर्दृष्टि",
+        "Freight Analytics": "फ्रेट एनालिटिक्स",
+
+        // Overview Dashboard
+        "Welcome to RELAY360": "RELAY360 में आपका स्वागत है",
+        "+ Post Cargo": "+ कार्गो पोस्ट करें",
+        "Report Disruption": "बाधा रिपोर्ट करें",
+        "Active Shipments": "सक्रिय शिपमेंट",
+        "Logistics Partners": "लॉजिस्टिक्स पार्टनर",
+        "Pending Requests": "लंबित अनुरोध",
+        "Average Rate": "औसत दर",
+        "Freight Route & Rate / km Calculator": "माल मार्ग और प्रति किमी दर कैलकुलेटर",
+        "Calculate Freight & Route": "माल भाड़ा और मार्ग गणना करें",
+        "Recent Shipments": "हाल के शिपमेंट",
+        "Manage All": "सभी प्रबंधित करें",
+        "Platform Modules": "प्लेटफ़ॉर्म मॉड्यूल",
+        "Jump directly to an operational workflow": "सीधे किसी संचालन कार्यप्रवाह पर जाएं",
+        "1. SMART ROUTE PLANNER": "1. स्मार्ट रूट प्लानर",
+        "2. CO&CO (Connect & Coordinate)": "2. CO&CO (कनेक्ट और कोऑर्डिनेट)",
+        "3. LOOP LOAD": "3. लूप लोड",
+        "4. TELEMETRY": "4. टेलीमेट्री",
+        "5. ROUTERESCUE": "5. रूटरेस्क्यू",
+        "6. COMPLAINTS & DISPUTES": "6. शिकायतें और विवाद",
+
+        // Route Planner
+        "Smart Route Planning & Optimization": "स्मार्ट मार्ग योजना और अनुकूलन",
+        "Compare Routes": "मार्गों की तुलना करें",
+
+        // CO&CO
+        "CO&CO — Connect & Coordinate": "CO&CO — कनेक्ट और कोऑर्डिनेट",
+        "Discover & Connect": "खोजें और जुड़ें",
+        "Collaboration Hub": "सहयोग हब",
+        "Operational Coordination": "परिचालन समन्वय",
+        "Multi-RFQ & Quotes": "मल्टी-RFQ और कोटेशन",
+        "Projects": "प्रोजेक्ट्स",
+        "Tracking": "ट्रैकिंग",
+        "Documents": "दस्तावेज़",
+        "Shared Activity": "साझा गतिविधि",
+        "Total Directory": "कुल निर्देशिका",
+        "Transporters": "ट्रांसपोर्टर",
+        "Electrical Businesses": "इलेक्ट्रिकल व्यवसाय",
+        "With Listed Rates": "सूचीबद्ध दरें",
+        "Verified Partners": "सत्यापित पार्टनर",
+        "All Partners": "सभी पार्टनर",
+        "Warehouses": "गोदाम",
+        "Freight Forwarders": "फ्रेट फॉरवर्डर",
+        "Customs Brokers": "कस्टम्स ब्रोकर",
+        "Shipping Lines": "शिपिंग लाइन",
+        "Reset Filters": "फ़िल्टर रीसेट करें",
+        "Partner & Supplier Directory": "पार्टनर और सप्लायर निर्देशिका",
+        "View Profile": "प्रोफ़ाइल देखें",
+        "Connect": "कनेक्ट करें",
+        "Request Quote": "कोट मांगें",
+        "Open Chat": "चैट खोलें",
+        "Refresh": "रीफ़्रेश करें",
+        "Schedule Coordination & Task Assignment": "शेड्यूल समन्वय और कार्य आवंटन",
+        "Coordination Board & Handovers": "समन्वय बोर्ड और हैंडओवर",
+        "Schedule Task & Check Conflicts": "कार्य शेड्यूल करें और टकराव जांचें",
+        "Dispatch New Shipment": "नया शिपमेंट भेजें",
+        "Create Shipment": "शिपमेंट बनाएं",
+        "Active & Past Shipments": "सक्रिय और पिछले शिपमेंट",
+        "Quotation Requests": "कोटेशन अनुरोध",
+        "Container Space Sharing (Co-Shipper Pooling)": "कंटेनर स्पेस शेयरिंग",
+
+        // Loop Load
+        "Live Map & Truck Booking": "लाइव मैप और ट्रक बुकिंग",
+        "Mode A & B: Smart Cargo Collab": "मोड A और B: स्मार्ट कार्गो सहयोग",
+        "Return-Load Chaining (Loop)": "रिटर्न-लोड चेनिंग (लूप)",
+        "MSME ERP, Billing & Reports": "MSME ERP, बिलिंग और रिपोर्ट",
+        "Refresh Live Feed": "लाइव फ़ीड रीफ़्रेश करें",
+        "+ Add Stop": "+ स्टॉप जोड़ें",
+        "◎ Locate Me": "◎ मेरी लोकेशन",
+
+        // Telemetry
+        "Live Weather, Vehicle & Equipment Telemetry": "लाइव मौसम, वाहन और उपकरण टेलीमेट्री",
+        "Poll Sensors Now": "सेंसर अभी जांचें",
+        "Live Stream: OFF": "लाइव स्ट्रीम: बंद",
+        "Live Stream: ON": "लाइव स्ट्रीम: चालू",
+        "Tracked Vehicles": "ट्रैक किए गए वाहन",
+        "Optimal Vehicles": "उत्तम वाहन",
+        "Alerts / Attention": "चेतावनी / ध्यान दें",
+        "Avg Equipment Health": "औसत उपकरण स्वास्थ्य",
+
+        // Routerescue
+        "ROUTERESCUE — Operations Control": "रूटरेस्क्यू — संचालन नियंत्रण",
+        "Refresh Deck": "डेक रीफ़्रेश करें",
+        "Mark Alerts Read": "अलर्ट पठित चिह्नित करें",
+        "Active Disruptions": "सक्रिय बाधाएं",
+        "Affected Shipments": "प्रभावित शिपमेंट",
+        "Resolved Incidents": "सुलझाई गई घटनाएं",
+        "Avg Resolution Time": "औसत समाधान समय",
+        "Report Disruption & Impact": "बाधा और प्रभाव रिपोर्ट करें",
+        "Escalate Disruption & Match Carriers": "बाधा रिपोर्ट करें और वाहक खोजें",
+        "Disruption Corridor Map": "बाधा कॉरिडोर मानचित्र",
+        "Operator Alerts & Rescue Notifications": "ऑपरेटर अलर्ट और रेस्क्यू सूचनाएं",
+        "Incident Log & Rescue Dispatch": "घटना लॉग और रेस्क्यू डिस्पैच",
+        "Focus on Map": "मैप पर दिखाएं",
+        "Mark Resolved": "सुलझा हुआ चिह्नित करें",
+        "Confirm Rescue Assignment": "रेस्क्यू असाइनमेंट पक्का करें",
+
+        // Complaints
+        "+ Raise a Complaint": "+ शिकायत दर्ज करें",
+        "Total Complaints": "कुल शिकायतें",
+        "Pending Complaints": "लंबित शिकायतें",
+        "In Progress": "प्रगति पर",
+        "Resolved Complaints": "सुलझाई गई शिकायतें",
+        "Registered Complaints & Disputes": "पंजीकृत शिकायतें और विवाद",
+        "Complaint ID": "शिकायत आईडी",
+        "Category": "श्रेणी",
+        "Raised By": "शिकायतकर्ता",
+        "Against": "विरुद्ध",
+        "Related Shipment ID": "संबंधित शिपमेंट आईडी",
+        "Date Filed": "दर्ज तिथि",
+        "Priority": "प्राथमिकता",
+        "Current Status": "वर्तमान स्थिति",
+        "Action": "कार्रवाई",
+        "View Details": "विवरण देखें",
+        "← Back to All Complaints": "← सभी शिकायतों पर वापस जाएं",
+        "Raise a Complaint": "शिकायत दर्ज करें",
+        "Submit Complaint & Generate ID": "शिकायत सबमिट करें और आईडी बनाएं",
+        "Complaint Information": "शिकायत जानकारी",
+        "Detailed Description": "विस्तृत विवरण",
+        "Submitted Evidence & Attachments": "जमा साक्ष्य और संलग्नक",
+        "Upload Additional Evidence": "अतिरिक्त साक्ष्य अपलोड करें",
+        "Administrator Resolution Controls": "प्रशासक समाधान नियंत्रण",
+        "Update Complaint Status": "शिकायत स्थिति अपडेट करें",
+        "Escalate Unresolved Complaint": "अनसुलझी शिकायत आगे बढ़ाएं",
+        "Escalate Case": "केस एस्केलेट करें",
+        "Party Communication & Timeline": "पक्ष संवाद और समयरेखा",
+        "Send Communication": "संदेश भेजें",
+
+        // Insights
+        "Total Shipments": "कुल शिपमेंट",
+        "Posted Cargo Weight": "पोस्ट किया गया कार्गो भार",
+        "Quotation Requests": "कोटेशन अनुरोध",
+        "Total Freight Spend": "कुल माल भाड़ा खर्च",
+        "Shipments by Status": "स्थिति के अनुसार शिपमेंट",
+
+        // Common Badges / Statuses
+        "Low": "कम",
+        "Medium": "मध्यम",
+        "High": "उच्च",
+        "Critical": "अति गंभीर",
+        "Pending": "लंबित",
+        "Submitted": "प्रस्तुत",
+        "Under Review": "समीक्षाधीन",
+        "Awaiting Response": "प्रतिक्रिया की प्रतीक्षा",
+        "Resolved": "सुलझा हुआ",
+        "Rejected": "अस्वीकृत",
+        "Delivered": "वितरित",
+        "In Transit": "रास्ते में",
+        "Disrupted": "बाधित",
+        "Scheduled": "निर्धारित",
+        "Approved": "स्वीकृत",
+        "Completed": "पूर्ण",
+        "Cancel": "रद्द करें",
+        "Download": "डाउनलोड करें",
+    },
+    mr: {
+        // Auth Gate
+        "FREIGHT COMMAND SYSTEM": "फ्रेट कमांड सिस्टम",
+        "Move cargo smarter across every corridor.": "प्रत्येक मार्गावर माल अधिक स्मार्टपणे पाठवा.",
+        "Discover verified transporters, pool partial loads on shared vehicles, coordinate milestones, and resolve route disruptions from one unified command deck.": "सत्यापित वाहतूकदार शोधा, सामायिक वाहनांवर लोड एकत्र करा, टप्पे समन्वित करा आणि एकाच कमांड डेस्कवरून मार्गातील अडथळे सोडवा.",
+        "Access your workspace": "तुमच्या कार्यक्षेत्रात प्रवेश करा",
+        "Sign in with your business account or create one in seconds.": "तुमच्या व्यावसायिक खात्याने साइन इन करा किंवा काही सेकंदात नवीन खाते तयार करा.",
+        "Sign In": "साइन इन",
+        "Create Account": "खाते तयार करा",
+        "Work Email": "कामाचा ईमेल",
+        "Password": "पासवर्ड",
+        "Sign In to Dashboard": "डॅशबोर्डमध्ये साइन इन करा",
+        "Full Name": "पूर्ण नाव",
+        "Business / Company Name": "व्यवसाय / कंपनीचे नाव",
+        "Account Role": "खाते भूमिका",
+        "Business Exporter": "व्यावसायिक निर्यातदार",
+        "Truck Operator": "ट्रक ऑपरेटर",
+
+        // Sidebar & Topbar
+        "Command": "कमांड",
+        "Overview": "आढावा",
+        "1 · Plan & Dispatch": "1 · नियोजन आणि रवानगी",
+        "ROUTE PLANNER": "मार्ग नियोजक",
+        "CO&CO": "CO&CO हब",
+        "LOOP LOAD": "लूप लोड",
+        "2 · Monitor & Rescue": "2 · देखरेख आणि मदत",
+        "TELEMETRY": "टेलीमेट्री",
+        "ROUTERESCUE": "रूटरेस्क्यू",
+        "3 · Resolution & Insights": "3 · निवारण आणि विश्लेषण",
+        "COMPLAINTS": "तक्रारी",
+        "INSIGHTS": "अहवाल",
+        "API & SQLITE SYNCED": "API आणि SQLITE सिंक",
+        "Authenticated session active. All cargo, quotes, and shipments persist in real time.": "प्रमाणीकृत सत्र सक्रिय आहे. सर्व माल, दरपत्रके आणि शिपमेंट रिअल टाइममध्ये जतन होतात.",
+        "Logout": "लॉग आउट",
+        "Dashboard Overview": "डॅशबोर्ड आढावा",
+        "Operations Deck": "संचालन डेक",
+        "Smart Route Planner": "स्मार्ट मार्ग नियोजक",
+        "Route Optimization & Live Map": "मार्ग अनुकूलन आणि लाइव्ह मॅप",
+        "CO&CO Collaboration Hub": "CO&CO सहयोग हब",
+        "Connect & Coordinate": "कनेक्ट आणि कोऑर्डिनेट",
+        "LOOP LOAD Chaining": "लूप लोड चेनिंग",
+        "Return-Load Loops": "परतीचा लोड लूप",
+        "Weather & Vehicle Telemetry": "हवामान आणि वाहन टेलीमेट्री",
+        "Live IoT Sensors": "लाइव्ह IoT सेन्सर्स",
+        "Disruption Management": "अडथळा व्यवस्थापन",
+        "ROUTERESCUE Triage": "रूटरेस्क्यू ट्रायएज",
+        "Complaints & Dispute Management": "तक्रारी आणि वाद व्यवस्थापन",
+        "LoadLoop Resolution Desk": "लोडलूप निवारण डेस्क",
+        "Business Insights": "व्यवसाय विश्लेषण",
+        "Freight Analytics": "वाहतूक विश्लेषण",
+
+        // Overview Dashboard
+        "Welcome to RELAY360": "RELAY360 मध्ये आपले स्वागत आहे",
+        "+ Post Cargo": "+ माल पोस्ट करा",
+        "Report Disruption": "अडथळा नोंदवा",
+        "Active Shipments": "सक्रिय शिपमेंट्स",
+        "Logistics Partners": "लॉजिस्टिक्स भागीदार",
+        "Pending Requests": "प्रलंबित विनंत्या",
+        "Average Rate": "सरासरी दर",
+        "Freight Route & Rate / km Calculator": "माल मार्ग आणि प्रति किमी दर कॅल्क्युलेटर",
+        "Calculate Freight & Route": "वाहतूक खर्च आणि मार्ग मोजा",
+        "Recent Shipments": "अलीकडील शिपमेंट्स",
+        "Manage All": "सर्व व्यवस्थापित करा",
+        "Platform Modules": "प्लॅटफॉर्म विभाग",
+        "Jump directly to an operational workflow": "थेट संचालन विभागात जा",
+        "1. SMART ROUTE PLANNER": "1. स्मार्ट मार्ग नियोजक",
+        "2. CO&CO (Connect & Coordinate)": "2. CO&CO (कनेक्ट आणि कोऑर्डिनेट)",
+        "3. LOOP LOAD": "3. लूप लोड",
+        "4. TELEMETRY": "4. टेलीमेट्री",
+        "5. ROUTERESCUE": "5. रूटरेस्क्यू",
+        "6. COMPLAINTS & DISPUTES": "6. तक्रारी आणि वाद",
+
+        // Route Planner
+        "Smart Route Planning & Optimization": "स्मार्ट मार्ग नियोजन आणि अनुकूलन",
+        "Compare Routes": "मार्गांची तुलना करा",
+
+        // CO&CO
+        "CO&CO — Connect & Coordinate": "CO&CO — कनेक्ट आणि कोऑर्डिनेट",
+        "Discover & Connect": "शोधा आणि जोडा",
+        "Collaboration Hub": "सहयोग हब",
+        "Operational Coordination": "परिचालन समन्वय",
+        "Multi-RFQ & Quotes": "मल्टी-RFQ आणि दरपत्रके",
+        "Projects": "प्रकल्प",
+        "Tracking": "ट्रॅकिंग",
+        "Documents": "कागदपत्रे",
+        "Shared Activity": "सामायिक उपक्रम",
+        "Total Directory": "एकूण निर्देशिका",
+        "Transporters": "वाहतूकदार",
+        "Electrical Businesses": "इलेक्ट्रिकल व्यवसाय",
+        "With Listed Rates": "नोंदवलेले दर",
+        "Verified Partners": "सत्यापित भागीदार",
+        "All Partners": "सर्व भागीदार",
+        "Warehouses": "गोदामे",
+        "Freight Forwarders": "फ्रेट फॉरवर्डर्स",
+        "Customs Brokers": "कस्टम्स ब्रोकर्स",
+        "Shipping Lines": "शिपिंग लाईन्स",
+        "Reset Filters": "फिल्टर रीसेट करा",
+        "Partner & Supplier Directory": "भागीदार आणि पुरवठादार निर्देशिका",
+        "View Profile": "प्रोफाइल पहा",
+        "Connect": "जोडा",
+        "Request Quote": "दरपत्रक मागा",
+        "Open Chat": "चॅट उघडा",
+        "Refresh": "रीफ्रेश करा",
+        "Schedule Coordination & Task Assignment": "वेळापत्रक समन्वय आणि कार्य वाटप",
+        "Coordination Board & Handovers": "समन्वय बोर्ड आणि हस्तांतरण",
+        "Schedule Task & Check Conflicts": "कार्य वेळापत्रक ठरवा आणि संघर्ष तपासा",
+        "Dispatch New Shipment": "नवीन शिपमेंट पाठवा",
+        "Create Shipment": "शिपमेंट तयार करा",
+        "Active & Past Shipments": "सक्रिय आणि मागील शिपमेंट्स",
+        "Quotation Requests": "दरपत्रक विनंत्या",
+        "Container Space Sharing (Co-Shipper Pooling)": "कंटेनर जागा शेअरिंग",
+
+        // Loop Load
+        "Live Map & Truck Booking": "लाइव्ह मॅप आणि ट्रक बुकिंग",
+        "Mode A & B: Smart Cargo Collab": "मोड A आणि B: स्मार्ट माल सहकार्य",
+        "Return-Load Chaining (Loop)": "परतीचा लोड चेनिंग (लूप)",
+        "MSME ERP, Billing & Reports": "MSME ERP, बिलिंग आणि अहवाल",
+        "Refresh Live Feed": "लाइव्ह फीड रीफ्रेश करा",
+        "+ Add Stop": "+ थांबा जोडा",
+        "◎ Locate Me": "◎ माझे स्थान",
+
+        // Telemetry
+        "Live Weather, Vehicle & Equipment Telemetry": "लाइव्ह हवामान, वाहन आणि उपकरण टेलीमेट्री",
+        "Poll Sensors Now": "सेन्सर्स आता तपासा",
+        "Live Stream: OFF": "लाइव्ह स्ट्रीम: बंद",
+        "Live Stream: ON": "लाइव्ह स्ट्रीम: सुरू",
+        "Tracked Vehicles": "ट्रॅक केलेली वाहने",
+        "Optimal Vehicles": "उत्तम स्थितीतील वाहने",
+        "Alerts / Attention": "इशारे / लक्ष द्या",
+        "Avg Equipment Health": "सरासरी उपकरण आरोग्य",
+
+        // Routerescue
+        "ROUTERESCUE — Operations Control": "रूटरेस्क्यू — संचालन नियंत्रण",
+        "Refresh Deck": "डेक रीफ्रेश करा",
+        "Mark Alerts Read": "सर्व सूचना वाचल्या म्हणा",
+        "Active Disruptions": "सक्रिय अडथळे",
+        "Affected Shipments": "प्रभावित शिपमेंट्स",
+        "Resolved Incidents": "सोडवलेल्या घटना",
+        "Avg Resolution Time": "सरासरी निवारण वेळ",
+        "Report Disruption & Impact": "अडथळा आणि परिणाम नोंदवा",
+        "Escalate Disruption & Match Carriers": "अडथळा नोंदवा आणि पर्यायी वाहतूकदार शोधा",
+        "Disruption Corridor Map": "अडथळा कॉरिडॉर नकाशा",
+        "Operator Alerts & Rescue Notifications": "ऑपरेटर सूचना आणि मदत संदेश",
+        "Incident Log & Rescue Dispatch": "घटना नोंद आणि मदत रवानगी",
+        "Focus on Map": "नकाशावर पहा",
+        "Mark Resolved": "सोडवले म्हणून नोंदवा",
+        "Confirm Rescue Assignment": "मदत वाहतूकदार निश्चित करा",
+
+        // Complaints
+        "+ Raise a Complaint": "+ तक्रार नोंदवा",
+        "Total Complaints": "एकूण तक्रारी",
+        "Pending Complaints": "प्रलंबित तक्रारी",
+        "In Progress": "प्रगतीपथावर",
+        "Resolved Complaints": "सोडवलेल्या तक्रारी",
+        "Registered Complaints & Disputes": "नोंदवलेल्या तक्रारी आणि वाद",
+        "Complaint ID": "तक्रार आयडी",
+        "Category": "प्रकार",
+        "Raised By": "तक्रारदार",
+        "Against": "विरुद्ध",
+        "Related Shipment ID": "संबंधित शिपमेंट आयडी",
+        "Date Filed": "नोंदवण्याची तारीख",
+        "Priority": "प्राधान्य",
+        "Current Status": "सध्याची स्थिती",
+        "Action": "कृती",
+        "View Details": "तपशील पहा",
+        "← Back to All Complaints": "← सर्व तक्रारींकडे परत जा",
+        "Raise a Complaint": "तक्रार नोंदवा",
+        "Submit Complaint & Generate ID": "तक्रार सबमिट करा आणि आयडी मिळवा",
+        "Complaint Information": "तक्रारीची माहिती",
+        "Detailed Description": "सविस्तर वर्णन",
+        "Submitted Evidence & Attachments": "सादर केलेले पुरावे आणि कागदपत्रे",
+        "Upload Additional Evidence": "अतिरिक्त पुरावा अपलोड करा",
+        "Administrator Resolution Controls": "प्रशासक निवारण नियंत्रण",
+        "Update Complaint Status": "तक्रार स्थिती अद्ययावत करा",
+        "Escalate Unresolved Complaint": "न सुटलेली तक्रार पुढे पाठवा",
+        "Escalate Case": "प्रकरण एस्केलेट करा",
+        "Party Communication & Timeline": "पक्ष संवाद आणि कालक्रम",
+        "Send Communication": "संदेश पाठवा",
+
+        // Insights
+        "Total Shipments": "एकूण शिपमेंट्स",
+        "Posted Cargo Weight": "पोस्ट केलेले माल वजन",
+        "Quotation Requests": "दरपत्रक विनंत्या",
+        "Total Freight Spend": "एकूण वाहतूक खर्च",
+        "Shipments by Status": "स्थितीनुसार शिपमेंट्स",
+
+        // Common Badges / Statuses
+        "Low": "कमी",
+        "Medium": "मध्यम",
+        "High": "उच्च",
+        "Critical": "अति गंभीर",
+        "Pending": "प्रलंबित",
+        "Submitted": "सादर",
+        "Under Review": "तपासणी सुरू",
+        "Awaiting Response": "प्रतिसादाची प्रतीक्षा",
+        "Resolved": "सोडवले",
+        "Rejected": "नाकारले",
+        "Delivered": "पोहोचले",
+        "In Transit": "प्रवासात",
+        "Disrupted": "बाधित",
+        "Scheduled": "नियोजित",
+        "Approved": "मंजूर",
+        "Completed": "पूर्ण",
+        "Cancel": "रद्द करा",
+        "Download": "डाउनलोड करा",
+    },
+};
+
+function formatWelcomeHeading(name, lang) {
+    if (lang === "hi") return `वापसी पर स्वागत है, ${name}`;
+    if (lang === "mr") return `पुन्हा स्वागत आहे, ${name}`;
+    return `Welcome back, ${name}`;
+}
+
+function setSiteLanguage(lang) {
+    siteLang = lang === "hi" || lang === "mr" ? lang : "en";
+    try {
+        localStorage.setItem("relay360_lang", siteLang);
+    } catch (_) {
+        // Ignore storage restrictions
+    }
+    applySiteLanguage(siteLang);
+}
+
+function applySiteLanguage(lang = siteLang) {
+    siteLang = lang === "hi" || lang === "mr" ? lang : "en";
+    document.documentElement.lang = siteLang;
+
+    document.querySelectorAll("[data-site-lang]").forEach((btn) => {
+        btn.classList.toggle("active", btn.getAttribute("data-site-lang") === siteLang);
+    });
+
+    setTruckLinkLang(siteLang);
+
+    if (currentUser && document.getElementById("welcomeHeading")) {
+        document.getElementById("welcomeHeading").textContent = formatWelcomeHeading(currentUser.name, siteLang);
+    }
+
+    const dict = SITE_I18N[siteLang] || {};
+    isTranslatingDom = true;
+    try {
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        let node;
+        while ((node = walker.nextNode())) {
+            const parent = node.parentElement;
+            if (!parent) continue;
+            const tag = parent.tagName;
+            if (tag === "SCRIPT" || tag === "STYLE" || tag === "CODE" || tag === "TEXTAREA") continue;
+            if (parent.closest && parent.closest(".site-lang-bar, .tl-lang-bar")) continue;
+
+            if (node.__orig === undefined) {
+                node.__orig = node.nodeValue;
+            }
+            const origVal = node.__orig;
+            const trimmed = origVal.trim();
+            if (!trimmed) continue;
+
+            if (siteLang === "en") {
+                if (node.nodeValue !== origVal) node.nodeValue = origVal;
+            } else if (Object.prototype.hasOwnProperty.call(dict, trimmed)) {
+                const leading = origVal.match(/^\s*/)[0];
+                const trailing = origVal.match(/\s*$/)[0];
+                const targetVal = leading + dict[trimmed] + trailing;
+                if (node.nodeValue !== targetVal) node.nodeValue = targetVal;
+            }
+        }
+    } finally {
+        isTranslatingDom = false;
+    }
+}
+
+function scheduleSiteTranslation() {
+    if (siteLang === "en" || siteTranslationQueued) return;
+    siteTranslationQueued = true;
+    requestAnimationFrame(() => {
+        siteTranslationQueued = false;
+        applySiteLanguage(siteLang);
+    });
+}
+
+function initSiteLocalization() {
+    if (!siteDomObserver && typeof MutationObserver !== "undefined" && document.body) {
+        siteDomObserver = new MutationObserver(() => {
+            if (!isTranslatingDom && siteLang !== "en") {
+                scheduleSiteTranslation();
+            }
+        });
+        siteDomObserver.observe(document.body, { childList: true, subtree: true });
+    }
+    applySiteLanguage(siteLang);
+}
