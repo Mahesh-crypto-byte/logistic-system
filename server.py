@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import mimetypes
 import os
@@ -30,6 +31,7 @@ from db import (
     utc_now_iso,
     verify_password,
 )
+from route_optimizer import PRIORITY_WEIGHTS, VEHICLE_SPECS, optimize_routes
 
 SESSION_COOKIE_NAME = "relay360_session"
 SESSION_TTL_DAYS = 7
@@ -54,6 +56,28 @@ ALLOWED_WEATHER_CONDITIONS = {
     "Heatwave",
 }
 ALLOWED_VEHICLE_CONDITIONS = {"Optimal", "Attention Needed", "Critical"}
+ALLOWED_VERIFICATION_STATUSES = {"Unverified", "Pending Review", "Verified", "Flagged"}
+ALLOWED_CONNECTION_STATUSES = {"Pending", "Connected", "Declined", "Withdrawn"}
+ALLOWED_CONNECTION_TYPES = {"Partner Inquiry", "Shipment Tie-up", "Supplier Onboarding"}
+ALLOWED_DOC_TYPES = {
+    "LR / Consignment Note",
+    "E-Way Bill",
+    "GST Invoice",
+    "Packing List",
+    "KYC / GST Certificate",
+    "POD (Proof of Delivery)",
+}
+ALLOWED_DOC_STATUSES = {"Draft", "Uploaded", "Verified", "Rejected"}
+ALLOWED_TRACKING_MILESTONES = {
+    "Booked",
+    "Picked Up",
+    "In Transit",
+    "Hub Arrival",
+    "Out for Delivery",
+    "Delivered",
+    "Exception / Hold",
+}
+MAX_DOC_UPLOAD_BYTES = 1_500_000
 
 
 def _evaluate_vehicle_condition(
@@ -523,7 +547,7 @@ class Relay360Handler(BaseHTTPRequestHandler):
                 {
                     "status": "ok",
                     "database": "connected",
-                    "features": ["freight", "telemetry"],
+                    "features": ["freight", "telemetry", "route_optimization"],
                 },
             )
             return
@@ -543,7 +567,45 @@ class Relay360Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/providers":
-            self._get_providers(conn, query)
+            self._get_providers(conn, query, user)
+            return
+
+        if path.startswith("/api/providers/"):
+            raw_id = path[len("/api/providers/"):]
+            try:
+                provider_id = int(raw_id)
+            except ValueError:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid provider id.")
+                return
+            self._get_provider_profile(conn, user, provider_id)
+            return
+
+        if path == "/api/connect/connections":
+            self._get_connections(conn, user)
+            return
+
+        if path == "/api/connect/documents":
+            self._get_documents(conn, user)
+            return
+
+        if path.startswith("/api/connect/documents/") and path.endswith("/download"):
+            raw_id = path[len("/api/connect/documents/"):-len("/download")]
+            try:
+                doc_id = int(raw_id)
+            except ValueError:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid document id.")
+                return
+            self._download_document(conn, user, doc_id)
+            return
+
+        if path.startswith("/api/shipments/") and path.endswith("/tracking"):
+            raw_id = path[len("/api/shipments/"):-len("/tracking")]
+            try:
+                shipment_id = int(raw_id)
+            except ValueError:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid shipment id.")
+                return
+            self._get_shipment_tracking(conn, user, shipment_id)
             return
 
         if path == "/api/cargo":
@@ -579,6 +641,22 @@ class Relay360Handler(BaseHTTPRequestHandler):
 
         if path == "/api/freight/history":
             self._get_freight_history(conn, user)
+            return
+
+        if path == "/api/routes/history":
+            self._get_route_history(conn, user)
+            return
+
+        if path == "/api/routes/meta":
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "vehicles": list(VEHICLE_SPECS.keys()),
+                    "priorities": list(PRIORITY_WEIGHTS.keys()),
+                    "goodsTypes": list(GOODS_MULTIPLIERS.keys()),
+                    "corridors": CORRIDOR_ROUTES,
+                },
+            )
             return
 
         if path == "/api/telemetry":
@@ -651,24 +729,301 @@ class Relay360Handler(BaseHTTPRequestHandler):
         )
 
     def _get_providers(
-        self, conn: sqlite3.Connection, query: dict[str, list[str]]
+        self, conn: sqlite3.Connection, query: dict[str, list[str]], user: sqlite3.Row
     ) -> None:
         search = (query.get("search", [""])[0] or "").strip().lower()
         category = (query.get("category", ["all"])[0] or "all").strip()
+        location = (query.get("location", [""])[0] or "").strip().lower()
+        has_rate = (query.get("has_rate", ["all"])[0] or "all").strip().lower()
+        has_rating = (query.get("has_rating", ["all"])[0] or "all").strip().lower()
+        verification = (query.get("verification", ["all"])[0] or "all").strip()
+        source = (query.get("source", [""])[0] or "").strip().lower()
+        subtype = (query.get("subtype", [""])[0] or "").strip().lower()
+        sort_by = (query.get("sort", ["id_asc"])[0] or "id_asc").strip()
+        raw_min_rating = (query.get("min_rating", [""])[0] or "").strip()
 
-        sql = "SELECT id, name, category, location, service, price, created_at FROM providers WHERE 1=1"
-        params: list[Any] = []
+        min_rating: Optional[float] = None
+        if raw_min_rating:
+            try:
+                min_rating = float(raw_min_rating)
+            except ValueError:
+                min_rating = None
+
+        sql = """
+            SELECT
+                p.*,
+                ROUND(AVG(r.rating), 2) AS user_rating_avg,
+                COUNT(r.id) AS user_review_count,
+                (
+                    SELECT c.status FROM connect_connections c
+                    WHERE c.provider_id = p.id AND c.user_id = ?
+                    ORDER BY c.id DESC LIMIT 1
+                ) AS connection_status
+            FROM providers p
+            LEFT JOIN provider_reviews r ON r.provider_id = p.id
+            WHERE 1=1
+        """
+        params: list[Any] = [user["id"]]
+
         if category and category != "all":
-            sql += " AND category = ?"
+            sql += " AND p.category = ?"
             params.append(category)
+        if location:
+            sql += " AND LOWER(p.location) LIKE ?"
+            params.append(f"%{location}%")
+        if has_rate == "listed":
+            sql += " AND LOWER(p.price) NOT IN ('not listed', 'request quote')"
+        elif has_rate == "unlisted":
+            sql += " AND LOWER(p.price) IN ('not listed', 'request quote')"
+        if has_rating == "rated":
+            sql += " AND (p.external_rating IS NOT NULL OR EXISTS (SELECT 1 FROM provider_reviews pr WHERE pr.provider_id = p.id))"
+        elif has_rating == "unrated":
+            sql += " AND p.external_rating IS NULL AND NOT EXISTS (SELECT 1 FROM provider_reviews pr WHERE pr.provider_id = p.id)"
+        if verification and verification != "all":
+            if verification == "TrustSEAL":
+                sql += " AND p.trust_indicator != ''"
+            else:
+                sql += " AND p.verification_status = ?"
+                params.append(verification)
+        if source:
+            sql += " AND LOWER(p.source_name) LIKE ?"
+            params.append(f"%{source}%")
+        if subtype:
+            sql += " AND (LOWER(p.business_subtype) LIKE ? OR LOWER(p.service) LIKE ?)"
+            params.extend([f"%{subtype}%", f"%{subtype}%"])
         if search:
             like = f"%{search}%"
-            sql += " AND (LOWER(name) LIKE ? OR LOWER(location) LIKE ? OR LOWER(service) LIKE ?)"
-            params.extend([like, like, like])
-        sql += " ORDER BY id ASC"
+            sql += (
+                " AND (LOWER(p.name) LIKE ? OR LOWER(p.location) LIKE ? "
+                "OR LOWER(p.service) LIKE ? OR LOWER(p.business_subtype) LIKE ? "
+                "OR LOWER(p.price) LIKE ? OR LOWER(p.source_name) LIKE ?)"
+            )
+            params.extend([like, like, like, like, like, like])
+
+        sql += " GROUP BY p.id"
+
+        if min_rating is not None:
+            sql += " HAVING COALESCE(p.external_rating, AVG(r.rating), 0) >= ?"
+            params.append(min_rating)
+
+        order_map = {
+            "id_asc": "p.id ASC",
+            "name_asc": "LOWER(p.name) ASC",
+            "rating_desc": "CASE WHEN COALESCE(p.external_rating, AVG(r.rating)) IS NULL THEN 1 ELSE 0 END, COALESCE(p.external_rating, AVG(r.rating)) DESC, p.id ASC",
+            "rate_asc": "CASE WHEN p.listed_rate_numeric IS NULL THEN 1 ELSE 0 END, p.listed_rate_numeric ASC, p.id ASC",
+            "rate_desc": "CASE WHEN p.listed_rate_numeric IS NULL THEN 1 ELSE 0 END, p.listed_rate_numeric DESC, p.id ASC",
+        }
+        sql += f" ORDER BY {order_map.get(sort_by, 'p.id ASC')}"
 
         rows = conn.execute(sql, params).fetchall()
-        self._send_json(HTTPStatus.OK, {"providers": [_row_to_dict(r) for r in rows]})
+        counts_row = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN category = 'Transporter' THEN 1 ELSE 0 END) AS transporters,
+                SUM(CASE WHEN category = 'Electrical Business' THEN 1 ELSE 0 END) AS electrical,
+                SUM(CASE WHEN LOWER(price) NOT IN ('not listed', 'request quote') THEN 1 ELSE 0 END) AS with_rate,
+                SUM(CASE WHEN external_rating IS NOT NULL THEN 1 ELSE 0 END) AS with_external_rating,
+                SUM(CASE WHEN verification_status = 'Verified' THEN 1 ELSE 0 END) AS verified
+            FROM providers
+            """
+        ).fetchone()
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "providers": [_row_to_dict(r) for r in rows],
+                "counts": _row_to_dict(counts_row) if counts_row else {},
+            },
+        )
+
+    def _get_provider_profile(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, provider_id: int
+    ) -> None:
+        provider = conn.execute(
+            """
+            SELECT
+                p.*,
+                ROUND(AVG(r.rating), 2) AS user_rating_avg,
+                COUNT(r.id) AS user_review_count
+            FROM providers p
+            LEFT JOIN provider_reviews r ON r.provider_id = p.id
+            WHERE p.id = ?
+            GROUP BY p.id
+            """,
+            (provider_id,),
+        ).fetchone()
+        if not provider:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Provider not found.")
+            return
+
+        reviews = conn.execute(
+            """
+            SELECT pr.*, u.name AS reviewer_name, u.business_name AS reviewer_business
+            FROM provider_reviews pr
+            JOIN users u ON u.id = pr.user_id
+            WHERE pr.provider_id = ?
+            ORDER BY pr.id DESC
+            """,
+            (provider_id,),
+        ).fetchall()
+
+        connection = conn.execute(
+            """
+            SELECT * FROM connect_connections
+            WHERE provider_id = ? AND user_id = ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (provider_id, user["id"]),
+        ).fetchone()
+
+        is_admin = user["role"] == "admin"
+        if is_admin:
+            quotes = conn.execute(
+                "SELECT * FROM quotation_requests WHERE provider_id = ? ORDER BY id DESC",
+                (provider_id,),
+            ).fetchall()
+            docs = conn.execute(
+                "SELECT id, user_id, provider_id, shipment_id, doc_type, title, reference_no, file_name, mime_type, file_size, status, notes, created_at FROM connect_documents WHERE provider_id = ? ORDER BY id DESC",
+                (provider_id,),
+            ).fetchall()
+        else:
+            quotes = conn.execute(
+                "SELECT * FROM quotation_requests WHERE provider_id = ? AND user_id = ? ORDER BY id DESC",
+                (provider_id, user["id"]),
+            ).fetchall()
+            docs = conn.execute(
+                "SELECT id, user_id, provider_id, shipment_id, doc_type, title, reference_no, file_name, mime_type, file_size, status, notes, created_at FROM connect_documents WHERE provider_id = ? AND user_id = ? ORDER BY id DESC",
+                (provider_id, user["id"]),
+            ).fetchall()
+
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "provider": _row_to_dict(provider),
+                "reviews": [_row_to_dict(r) for r in reviews],
+                "connection": _row_to_dict(connection) if connection else None,
+                "quotations": [_row_to_dict(q) for q in quotes],
+                "documents": [_row_to_dict(d) for d in docs],
+            },
+        )
+
+    def _get_connections(self, conn: sqlite3.Connection, user: sqlite3.Row) -> None:
+        if user["role"] == "admin":
+            rows = conn.execute(
+                """
+                SELECT c.*, p.category, p.location, p.price, p.verification_status, p.external_rating,
+                       u.name AS requester_name, u.business_name AS requester_business
+                FROM connect_connections c
+                JOIN providers p ON p.id = c.provider_id
+                JOIN users u ON u.id = c.user_id
+                ORDER BY c.id DESC
+                """
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT c.*, p.category, p.location, p.price, p.verification_status, p.external_rating,
+                       u.name AS requester_name, u.business_name AS requester_business
+                FROM connect_connections c
+                JOIN providers p ON p.id = c.provider_id
+                JOIN users u ON u.id = c.user_id
+                WHERE c.user_id = ?
+                ORDER BY c.id DESC
+                """,
+                (user["id"],),
+            ).fetchall()
+        self._send_json(HTTPStatus.OK, {"connections": [_row_to_dict(r) for r in rows]})
+
+    def _get_documents(self, conn: sqlite3.Connection, user: sqlite3.Row) -> None:
+        cols = """
+            d.id, d.user_id, d.provider_id, d.shipment_id, d.doc_type, d.title,
+            d.reference_no, d.file_name, d.mime_type, d.file_size, d.status, d.notes, d.created_at,
+            CASE WHEN d.content_base64 != '' THEN 1 ELSE 0 END AS has_file,
+            p.name AS provider_name, s.route AS shipment_route, u.business_name
+        """
+        if user["role"] == "admin":
+            rows = conn.execute(
+                f"""
+                SELECT {cols}
+                FROM connect_documents d
+                LEFT JOIN providers p ON p.id = d.provider_id
+                LEFT JOIN shipments s ON s.id = d.shipment_id
+                JOIN users u ON u.id = d.user_id
+                ORDER BY d.id DESC
+                """
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                f"""
+                SELECT {cols}
+                FROM connect_documents d
+                LEFT JOIN providers p ON p.id = d.provider_id
+                LEFT JOIN shipments s ON s.id = d.shipment_id
+                JOIN users u ON u.id = d.user_id
+                WHERE d.user_id = ?
+                ORDER BY d.id DESC
+                """,
+                (user["id"],),
+            ).fetchall()
+        self._send_json(HTTPStatus.OK, {"documents": [_row_to_dict(r) for r in rows]})
+
+    def _download_document(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, doc_id: int
+    ) -> None:
+        doc = conn.execute("SELECT * FROM connect_documents WHERE id = ?", (doc_id,)).fetchone()
+        if not doc:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Document not found.")
+            return
+        if user["role"] != "admin" and doc["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to download this document.")
+            return
+        if not doc["content_base64"]:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "No binary file attached to this document record.")
+            return
+
+        try:
+            raw_bytes = base64.b64decode(doc["content_base64"])
+        except ValueError:
+            self._send_error_json(HTTPStatus.INTERNAL_SERVER_ERROR, "Stored document payload is corrupted.")
+            return
+
+        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", doc["file_name"] or f"document_{doc_id}.bin")
+        mime = doc["mime_type"] or "application/octet-stream"
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(raw_bytes)))
+        self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"')
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(raw_bytes)
+
+    def _get_shipment_tracking(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, shipment_id: int
+    ) -> None:
+        shipment = conn.execute("SELECT * FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
+        if not shipment:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Shipment not found.")
+            return
+        if user["role"] != "admin" and shipment["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to view this shipment.")
+            return
+
+        events = conn.execute(
+            """
+            SELECT * FROM shipment_tracking_events
+            WHERE shipment_id = ?
+            ORDER BY id DESC
+            """,
+            (shipment_id,),
+        ).fetchall()
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "shipment": _row_to_dict(shipment),
+                "events": [_row_to_dict(e) for e in events],
+                "trackingNotice": "Manual / Demo Checkpoint Tracking (live GPS hardware not connected).",
+            },
+        )
 
     def _get_cargo(self, conn: sqlite3.Connection, user: sqlite3.Row) -> None:
         if user["role"] == "admin":
@@ -683,24 +1038,20 @@ class Relay360Handler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.OK, {"cargo": [_row_to_dict(r) for r in rows]})
 
     def _get_quotations(self, conn: sqlite3.Connection, user: sqlite3.Row) -> None:
+        base_select = """
+            SELECT q.*, u.name AS user_name, u.business_name,
+                   p.category AS provider_category, p.location AS provider_location,
+                   p.price AS provider_listed_price, p.verification_status AS provider_verification,
+                   p.external_rating AS provider_external_rating
+            FROM quotation_requests q
+            JOIN users u ON u.id = q.user_id
+            LEFT JOIN providers p ON p.id = q.provider_id
+        """
         if user["role"] == "admin":
-            rows = conn.execute(
-                """
-                SELECT q.*, u.name AS user_name, u.business_name
-                FROM quotation_requests q
-                JOIN users u ON u.id = q.user_id
-                ORDER BY q.id DESC
-                """
-            ).fetchall()
+            rows = conn.execute(f"{base_select} ORDER BY q.id DESC").fetchall()
         else:
             rows = conn.execute(
-                """
-                SELECT q.*, u.name AS user_name, u.business_name
-                FROM quotation_requests q
-                JOIN users u ON u.id = q.user_id
-                WHERE q.user_id = ?
-                ORDER BY q.id DESC
-                """,
+                f"{base_select} WHERE q.user_id = ? ORDER BY q.id DESC",
                 (user["id"],),
             ).fetchall()
         self._send_json(HTTPStatus.OK, {"quotations": [_row_to_dict(r) for r in rows]})
@@ -815,6 +1166,29 @@ class Relay360Handler(BaseHTTPRequestHandler):
             HTTPStatus.OK, {"calculations": [_row_to_dict(r) for r in rows]}
         )
 
+    def _get_route_history(self, conn: sqlite3.Connection, user: sqlite3.Row) -> None:
+        if user["role"] == "admin":
+            rows = conn.execute(
+                "SELECT * FROM route_plans ORDER BY id DESC LIMIT 15"
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM route_plans WHERE user_id = ? ORDER BY id DESC LIMIT 15",
+                (user["id"],),
+            ).fetchall()
+
+        plans = []
+        for row in rows:
+            item = _row_to_dict(row)
+            raw_plan = item.pop("plan_json", "{}")
+            try:
+                item["plan"] = json.loads(raw_plan)
+            except ValueError:
+                item["plan"] = None
+            plans.append(item)
+
+        self._send_json(HTTPStatus.OK, {"plans": plans})
+
     def _get_telemetry(self, conn: sqlite3.Connection, user: sqlite3.Row) -> None:
         if user["role"] == "admin":
             rows = conn.execute(
@@ -900,6 +1274,34 @@ class Relay360Handler(BaseHTTPRequestHandler):
             self._post_provider(conn, user, body)
             return
 
+        if path.startswith("/api/providers/") and path.endswith("/reviews"):
+            raw_id = path[len("/api/providers/"):-len("/reviews")]
+            try:
+                provider_id = int(raw_id)
+            except ValueError:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid provider id.")
+                return
+            self._post_provider_review(conn, user, provider_id, body)
+            return
+
+        if path == "/api/connect/connections":
+            self._post_connection(conn, user, body)
+            return
+
+        if path == "/api/connect/documents":
+            self._post_document(conn, user, body)
+            return
+
+        if path.startswith("/api/shipments/") and path.endswith("/tracking"):
+            raw_id = path[len("/api/shipments/"):-len("/tracking")]
+            try:
+                shipment_id = int(raw_id)
+            except ValueError:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid shipment id.")
+                return
+            self._post_shipment_tracking(conn, user, shipment_id, body)
+            return
+
         if path == "/api/quotations":
             self._post_quotation(conn, user, body)
             return
@@ -926,6 +1328,10 @@ class Relay360Handler(BaseHTTPRequestHandler):
 
         if path == "/api/freight/calculate":
             self._post_freight_calculate(conn, user, body)
+            return
+
+        if path == "/api/routes/optimize":
+            self._post_route_optimize(conn, user, body)
             return
 
         if path == "/api/telemetry/simulate":
@@ -1020,6 +1426,8 @@ class Relay360Handler(BaseHTTPRequestHandler):
         location = str(body.get("location", "")).strip()
         service = str(body.get("service", "")).strip()
         price = str(body.get("price", "Request quote")).strip() or "Request quote"
+        business_subtype = str(body.get("business_subtype", "")).strip()
+        source_name = str(body.get("source_name", "Admin Added")).strip() or "Admin Added"
 
         if not name or not category or not location or not service:
             self._send_error_json(
@@ -1031,17 +1439,266 @@ class Relay360Handler(BaseHTTPRequestHandler):
         with conn:
             cur = conn.execute(
                 """
-                INSERT INTO providers (name, category, location, service, price, created_by, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO providers (
+                    name, category, location, service, price, business_subtype,
+                    source_name, verification_status, created_by, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'Unverified', ?, ?)
                 """,
-                (name, category, location, service, price, user["id"], utc_now_iso()),
+                (name, category, location, service, price, business_subtype, source_name, user["id"], utc_now_iso()),
             )
             row = conn.execute(
-                "SELECT id, name, category, location, service, price, created_at FROM providers WHERE id = ?",
+                "SELECT * FROM providers WHERE id = ?",
                 (cur.lastrowid,),
             ).fetchone()
 
         self._send_json(HTTPStatus.CREATED, {"provider": _row_to_dict(row)})
+
+    def _post_provider_review(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, provider_id: int, body: dict[str, Any]
+    ) -> None:
+        provider = conn.execute("SELECT id FROM providers WHERE id = ?", (provider_id,)).fetchone()
+        if not provider:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Provider not found.")
+            return
+
+        try:
+            rating = int(body.get("rating", 0))
+        except (TypeError, ValueError):
+            rating = 0
+        if rating < 1 or rating > 5:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Rating must be an integer between 1 and 5.")
+            return
+
+        comment = str(body.get("comment", "")).strip()
+        if not comment:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Please enter a brief review comment.")
+            return
+
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO provider_reviews (provider_id, user_id, rating, comment, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (provider_id, user["id"], rating, comment, utc_now_iso()),
+            )
+            row = conn.execute(
+                """
+                SELECT pr.*, u.name AS reviewer_name, u.business_name AS reviewer_business
+                FROM provider_reviews pr
+                JOIN users u ON u.id = pr.user_id
+                WHERE pr.id = ?
+                """,
+                (cur.lastrowid,),
+            ).fetchone()
+
+        self._send_json(HTTPStatus.CREATED, {"review": _row_to_dict(row)})
+
+    def _post_connection(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        try:
+            provider_id = int(body.get("provider_id"))
+        except (TypeError, ValueError):
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Valid provider_id is required.")
+            return
+
+        connection_type = str(body.get("connection_type", "Partner Inquiry")).strip() or "Partner Inquiry"
+        if connection_type not in ALLOWED_CONNECTION_TYPES:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid connection_type.")
+            return
+        message = str(body.get("message", "")).strip()
+
+        provider = conn.execute("SELECT * FROM providers WHERE id = ?", (provider_id,)).fetchone()
+        if not provider:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Provider not found.")
+            return
+
+        existing = conn.execute(
+            """
+            SELECT id, status FROM connect_connections
+            WHERE user_id = ? AND provider_id = ? AND status IN ('Pending', 'Connected')
+            """,
+            (user["id"], provider_id),
+        ).fetchone()
+        if existing:
+            self._send_error_json(
+                HTTPStatus.CONFLICT,
+                f"A {existing['status']} connection already exists with {provider['name']}.",
+            )
+            return
+
+        now = utc_now_iso()
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO connect_connections (
+                    user_id, provider_id, provider_name, connection_type, message, status, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?)
+                """,
+                (user["id"], provider["id"], provider["name"], connection_type, message, now, now),
+            )
+            row = conn.execute(
+                """
+                SELECT c.*, p.category, p.location, p.price, p.verification_status, p.external_rating
+                FROM connect_connections c
+                JOIN providers p ON p.id = c.provider_id
+                WHERE c.id = ?
+                """,
+                (cur.lastrowid,),
+            ).fetchone()
+
+        self._send_json(HTTPStatus.CREATED, {"connection": _row_to_dict(row)})
+
+    def _post_document(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        doc_type = str(body.get("doc_type", "")).strip()
+        title = str(body.get("title", "")).strip()
+        reference_no = str(body.get("reference_no", "")).strip()
+        notes = str(body.get("notes", "")).strip()
+        file_name = str(body.get("file_name", "")).strip()
+        mime_type = str(body.get("mime_type", "")).strip()
+        content_base64 = str(body.get("content_base64", "")).strip()
+
+        if doc_type not in ALLOWED_DOC_TYPES:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Unsupported document type.")
+            return
+        if not title:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Document title is required.")
+            return
+
+        provider_id = None
+        if body.get("provider_id") not in (None, ""):
+            try:
+                provider_id = int(body.get("provider_id"))
+            except (TypeError, ValueError):
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid provider_id.")
+                return
+            if not conn.execute("SELECT id FROM providers WHERE id = ?", (provider_id,)).fetchone():
+                self._send_error_json(HTTPStatus.NOT_FOUND, "Linked provider not found.")
+                return
+
+        shipment_id = None
+        if body.get("shipment_id") not in (None, ""):
+            try:
+                shipment_id = int(body.get("shipment_id"))
+            except (TypeError, ValueError):
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid shipment_id.")
+                return
+            ship = conn.execute("SELECT id, user_id FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
+            if not ship:
+                self._send_error_json(HTTPStatus.NOT_FOUND, "Linked shipment not found.")
+                return
+            if user["role"] != "admin" and ship["user_id"] != user["id"]:
+                self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized for this shipment.")
+                return
+
+        file_size = 0
+        if content_base64:
+            if "," in content_base64 and content_base64.startswith("data:"):
+                content_base64 = content_base64.split(",", 1)[1]
+            try:
+                decoded = base64.b64decode(content_base64, validate=True)
+            except ValueError:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid base64 file content.")
+                return
+            file_size = len(decoded)
+            if file_size > MAX_DOC_UPLOAD_BYTES:
+                self._send_error_json(
+                    HTTPStatus.BAD_REQUEST, "Uploaded file exceeds the 1.5 MB demo limit."
+                )
+                return
+
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO connect_documents (
+                    user_id, provider_id, shipment_id, doc_type, title, reference_no,
+                    file_name, mime_type, file_size, content_base64, status, notes, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Uploaded', ?, ?)
+                """,
+                (
+                    user["id"],
+                    provider_id,
+                    shipment_id,
+                    doc_type,
+                    title,
+                    reference_no,
+                    file_name,
+                    mime_type,
+                    file_size,
+                    content_base64,
+                    notes,
+                    utc_now_iso(),
+                ),
+            )
+            row = conn.execute(
+                """
+                SELECT id, user_id, provider_id, shipment_id, doc_type, title, reference_no,
+                       file_name, mime_type, file_size, status, notes, created_at,
+                       CASE WHEN content_base64 != '' THEN 1 ELSE 0 END AS has_file
+                FROM connect_documents WHERE id = ?
+                """,
+                (cur.lastrowid,),
+            ).fetchone()
+
+        self._send_json(HTTPStatus.CREATED, {"document": _row_to_dict(row)})
+
+    def _post_shipment_tracking(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, shipment_id: int, body: dict[str, Any]
+    ) -> None:
+        shipment = conn.execute("SELECT * FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
+        if not shipment:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Shipment not found.")
+            return
+        if user["role"] != "admin" and shipment["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to update this shipment.")
+            return
+
+        location = str(body.get("location", "")).strip()
+        milestone = str(body.get("milestone", "")).strip()
+        notes = str(body.get("notes", "")).strip()
+        if not location or milestone not in ALLOWED_TRACKING_MILESTONES:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST, "Valid checkpoint location and milestone are required."
+            )
+            return
+
+        status_map = {
+            "Booked": "Pending",
+            "Picked Up": "Processing",
+            "In Transit": "In Transit",
+            "Hub Arrival": "In Transit",
+            "Out for Delivery": "In Transit",
+            "Delivered": "Delivered",
+            "Exception / Hold": "Disrupted",
+        }
+        new_status = status_map.get(milestone, shipment["status"])
+
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO shipment_tracking_events (
+                    shipment_id, user_id, location, milestone, notes, tracking_mode, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, 'Manual / Demo Checkpoint', ?)
+                """,
+                (shipment_id, user["id"], location, milestone, notes, utc_now_iso()),
+            )
+            conn.execute("UPDATE shipments SET status = ? WHERE id = ?", (new_status, shipment_id))
+            event_row = conn.execute(
+                "SELECT * FROM shipment_tracking_events WHERE id = ?", (cur.lastrowid,)
+            ).fetchone()
+            ship_row = conn.execute("SELECT * FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
+
+        self._send_json(
+            HTTPStatus.CREATED,
+            {"event": _row_to_dict(event_row), "shipment": _row_to_dict(ship_row)},
+        )
 
     def _post_quotation(
         self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
@@ -1053,6 +1710,27 @@ class Relay360Handler(BaseHTTPRequestHandler):
             return
 
         notes = str(body.get("notes", "")).strip()
+        pickup = str(body.get("pickup", "")).strip()
+        destination = str(body.get("destination", "")).strip()
+        rate_details = str(body.get("rate_details", "")).strip()
+        terms = str(body.get("terms", "")).strip()
+
+        quoted_amount = None
+        if body.get("quoted_amount") not in (None, ""):
+            try:
+                quoted_amount = int(body.get("quoted_amount"))
+            except (TypeError, ValueError):
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid quoted_amount.")
+                return
+
+        estimated_transit_days = None
+        if body.get("estimated_transit_days") not in (None, ""):
+            try:
+                estimated_transit_days = int(body.get("estimated_transit_days"))
+            except (TypeError, ValueError):
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid estimated_transit_days.")
+                return
+
         provider = conn.execute(
             "SELECT * FROM providers WHERE id = ?", (provider_id,)
         ).fetchone()
@@ -1063,10 +1741,26 @@ class Relay360Handler(BaseHTTPRequestHandler):
         with conn:
             cur = conn.execute(
                 """
-                INSERT INTO quotation_requests (user_id, provider_id, provider_name, service, notes, status, created_at)
-                VALUES (?, ?, ?, ?, ?, 'Pending', ?)
+                INSERT INTO quotation_requests (
+                    user_id, provider_id, provider_name, service, notes, status,
+                    pickup, destination, quoted_amount, rate_details, estimated_transit_days, terms, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (user["id"], provider["id"], provider["name"], provider["service"], notes, utc_now_iso()),
+                (
+                    user["id"],
+                    provider["id"],
+                    provider["name"],
+                    provider["service"],
+                    notes,
+                    pickup,
+                    destination,
+                    quoted_amount,
+                    rate_details,
+                    estimated_transit_days,
+                    terms,
+                    utc_now_iso(),
+                ),
             )
             row = conn.execute(
                 "SELECT * FROM quotation_requests WHERE id = ?", (cur.lastrowid,)
@@ -1320,6 +2014,23 @@ class Relay360Handler(BaseHTTPRequestHandler):
                 medium,
                 max(0.0, distance_km),
             )
+            origin_part = route.split("→")[0].strip() if "→" in route else route
+            conn.execute(
+                """
+                INSERT INTO shipment_tracking_events (
+                    shipment_id, user_id, location, milestone, notes, tracking_mode, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, 'Manual / Demo Checkpoint', ?)
+                """,
+                (
+                    cur.lastrowid,
+                    user["id"],
+                    origin_part,
+                    "Delivered" if status == "Delivered" else ("In Transit" if status == "In Transit" else "Booked"),
+                    "Shipment created (manual/demo checkpoint tracking).",
+                    utc_now_iso(),
+                ),
+            )
             row = conn.execute("SELECT * FROM shipments WHERE id = ?", (cur.lastrowid,)).fetchone()
 
         self._send_json(HTTPStatus.CREATED, {"shipment": _row_to_dict(row)})
@@ -1398,6 +2109,118 @@ class Relay360Handler(BaseHTTPRequestHandler):
 
         quote["id"] = saved_id
         self._send_json(HTTPStatus.OK, {"calculation": quote})
+
+    def _post_route_optimize(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        origin = str(body.get("origin", "")).strip()
+        destination = str(body.get("destination", "")).strip()
+        vehicle_type = str(body.get("vehicle_type", "Medium Truck (16T)")).strip()
+        goods_type = str(body.get("goods_type", "General Goods")).strip() or "General Goods"
+        priority_mode = str(body.get("priority_mode", "balanced")).strip()
+        scenario = str(body.get("scenario", "auto")).strip() or "auto"
+        use_live_apis = bool(body.get("use_live_apis", True))
+        save_plan = bool(body.get("save", True))
+
+        if not origin or not destination:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST, "Origin and destination locations are required."
+            )
+            return
+        if origin.lower() == destination.lower():
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST, "Origin and destination must be different locations."
+            )
+            return
+
+        if vehicle_type not in VEHICLE_SPECS:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Unsupported vehicle type.")
+            return
+        if priority_mode not in PRIORITY_WEIGHTS:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Unsupported optimization priority.")
+            return
+        if scenario not in {"auto", "clear", "monsoon", "peak_traffic", "heatwave", "fog"}:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Unsupported simulation scenario.")
+            return
+
+        try:
+            cargo_weight_tonnes = float(body.get("cargo_weight_tonnes", 8.0))
+        except (TypeError, ValueError):
+            cargo_weight_tonnes = 0.0
+        if cargo_weight_tonnes <= 0:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST, "Cargo weight must be greater than 0 tonnes."
+            )
+            return
+
+        try:
+            fuel_price_per_l = float(body.get("fuel_price_per_l", 94.5))
+        except (TypeError, ValueError):
+            fuel_price_per_l = 0.0
+        if fuel_price_per_l <= 0:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST, "Fuel price per liter must be greater than 0."
+            )
+            return
+
+        result = optimize_routes(
+            origin=origin,
+            destination=destination,
+            vehicle_type=vehicle_type,
+            cargo_weight_tonnes=cargo_weight_tonnes,
+            goods_type=goods_type,
+            fuel_price_per_l=fuel_price_per_l,
+            priority_mode=priority_mode,
+            scenario=scenario,
+            use_live_apis=use_live_apis,
+        )
+
+        best = next(r for r in result["routes"] if r["isRecommended"])
+        saved_id = None
+        if save_plan:
+            with conn:
+                cur = conn.execute(
+                    """
+                    INSERT INTO route_plans (
+                        user_id, origin, destination, vehicle_type, cargo_weight_tonnes,
+                        goods_type, priority_mode, scenario, recommended_route_name,
+                        recommended_route_code, distance_km, estimated_time_min,
+                        fuel_liters, fuel_cost, toll_charges, total_cost,
+                        estimated_savings, time_savings_min, risk_score,
+                        weather_summary, traffic_summary, plan_json, created_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        user["id"],
+                        result["origin"]["name"],
+                        result["destination"]["name"],
+                        vehicle_type,
+                        round(cargo_weight_tonnes, 2),
+                        goods_type,
+                        priority_mode,
+                        scenario,
+                        best["name"],
+                        best["code"],
+                        best["distanceKm"],
+                        best["estimatedTimeMin"],
+                        best["fuel"]["consumptionLiters"],
+                        best["fuel"]["fuelCost"],
+                        best["tollCharges"],
+                        best["totalCost"],
+                        result["savings"]["costSavings"],
+                        result["savings"]["timeSavingsMin"],
+                        best["riskScore"],
+                        f"{best['weather']['condition']} ({best['weather']['tempC']}°C)",
+                        f"{best['traffic']['level']} ({best['traffic']['congestionPct']}%)",
+                        json.dumps(result),
+                        utc_now_iso(),
+                    ),
+                )
+                saved_id = cur.lastrowid
+
+        result["id"] = saved_id
+        self._send_json(HTTPStatus.OK, {"optimization": result})
 
     def _post_telemetry_simulate(
         self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
@@ -1628,6 +2451,38 @@ class Relay360Handler(BaseHTTPRequestHandler):
             self._patch_disruption(conn, user, disruption_id, body)
             return
 
+        if path.startswith("/api/providers/") and path.endswith("/verification"):
+            if not self._require_admin(user):
+                return
+            raw_id = path[len("/api/providers/"):-len("/verification")]
+            try:
+                provider_id = int(raw_id)
+            except ValueError:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid provider id.")
+                return
+            self._patch_provider_verification(conn, provider_id, body)
+            return
+
+        if path.startswith("/api/connect/connections/"):
+            raw_id = path[len("/api/connect/connections/"):]
+            try:
+                conn_id = int(raw_id)
+            except ValueError:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid connection id.")
+                return
+            self._patch_connection(conn, user, conn_id, body)
+            return
+
+        if path.startswith("/api/connect/documents/"):
+            raw_id = path[len("/api/connect/documents/"):]
+            try:
+                doc_id = int(raw_id)
+            except ValueError:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid document id.")
+                return
+            self._patch_document(conn, user, doc_id, body)
+            return
+
         if path.startswith("/api/telemetry/"):
             raw_id = path[len("/api/telemetry/"):]
             try:
@@ -1688,16 +2543,139 @@ class Relay360Handler(BaseHTTPRequestHandler):
             self._send_error_json(HTTPStatus.FORBIDDEN, "Only admins can mark a quotation as Quoted.")
             return
 
+        quoted_amount = quotation["quoted_amount"]
+        if "quoted_amount" in body and body.get("quoted_amount") not in (None, ""):
+            if user["role"] != "admin":
+                self._send_error_json(HTTPStatus.FORBIDDEN, "Only admins can set a quoted amount.")
+                return
+            try:
+                quoted_amount = int(body.get("quoted_amount"))
+            except (TypeError, ValueError):
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid quoted_amount.")
+                return
+
+        estimated_transit_days = quotation["estimated_transit_days"]
+        if "estimated_transit_days" in body and body.get("estimated_transit_days") not in (None, ""):
+            try:
+                estimated_transit_days = int(body.get("estimated_transit_days"))
+            except (TypeError, ValueError):
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid estimated_transit_days.")
+                return
+
+        rate_details = str(body.get("rate_details", quotation["rate_details"])).strip()
+        terms = str(body.get("terms", quotation["terms"])).strip()
+
         with conn:
             conn.execute(
-                "UPDATE quotation_requests SET status = ? WHERE id = ?",
-                (status, quotation_id),
+                """
+                UPDATE quotation_requests
+                SET status = ?, quoted_amount = ?, estimated_transit_days = ?,
+                    rate_details = ?, terms = ?
+                WHERE id = ?
+                """,
+                (status, quoted_amount, estimated_transit_days, rate_details, terms, quotation_id),
             )
             updated = conn.execute(
                 "SELECT * FROM quotation_requests WHERE id = ?", (quotation_id,)
             ).fetchone()
 
         self._send_json(HTTPStatus.OK, {"quotation": _row_to_dict(updated)})
+
+    def _patch_provider_verification(
+        self, conn: sqlite3.Connection, provider_id: int, body: dict[str, Any]
+    ) -> None:
+        provider = conn.execute("SELECT * FROM providers WHERE id = ?", (provider_id,)).fetchone()
+        if not provider:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Provider not found.")
+            return
+
+        status = str(body.get("verification_status", "")).strip()
+        if status not in ALLOWED_VERIFICATION_STATUSES:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid verification_status.")
+            return
+        notes = str(body.get("verification_notes", provider["verification_notes"])).strip()
+
+        with conn:
+            conn.execute(
+                "UPDATE providers SET verification_status = ?, verification_notes = ? WHERE id = ?",
+                (status, notes, provider_id),
+            )
+            updated = conn.execute("SELECT * FROM providers WHERE id = ?", (provider_id,)).fetchone()
+
+        self._send_json(HTTPStatus.OK, {"provider": _row_to_dict(updated)})
+
+    def _patch_connection(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, conn_id: int, body: dict[str, Any]
+    ) -> None:
+        row = conn.execute("SELECT * FROM connect_connections WHERE id = ?", (conn_id,)).fetchone()
+        if not row:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Connection request not found.")
+            return
+        if user["role"] != "admin" and row["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to update this connection.")
+            return
+
+        status = str(body.get("status", "")).strip()
+        if status not in ALLOWED_CONNECTION_STATUSES:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid connection status.")
+            return
+        if user["role"] != "admin" and status in {"Connected", "Declined"}:
+            self._send_error_json(
+                HTTPStatus.FORBIDDEN, "Only admins can mark a connection Connected or Declined."
+            )
+            return
+
+        with conn:
+            conn.execute(
+                "UPDATE connect_connections SET status = ?, updated_at = ? WHERE id = ?",
+                (status, utc_now_iso(), conn_id),
+            )
+            updated = conn.execute(
+                "SELECT * FROM connect_connections WHERE id = ?", (conn_id,)
+            ).fetchone()
+
+        self._send_json(HTTPStatus.OK, {"connection": _row_to_dict(updated)})
+
+    def _patch_document(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, doc_id: int, body: dict[str, Any]
+    ) -> None:
+        doc = conn.execute("SELECT * FROM connect_documents WHERE id = ?", (doc_id,)).fetchone()
+        if not doc:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Document not found.")
+            return
+        if user["role"] != "admin" and doc["user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to update this document.")
+            return
+
+        status = str(body.get("status", doc["status"])).strip()
+        if status not in ALLOWED_DOC_STATUSES:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid document status.")
+            return
+        if user["role"] != "admin" and status in {"Verified", "Rejected"}:
+            self._send_error_json(
+                HTTPStatus.FORBIDDEN, "Only admins can verify or reject documents."
+            )
+            return
+
+        notes = str(body.get("notes", doc["notes"])).strip()
+        reference_no = str(body.get("reference_no", doc["reference_no"])).strip()
+
+        with conn:
+            conn.execute(
+                "UPDATE connect_documents SET status = ?, notes = ?, reference_no = ? WHERE id = ?",
+                (status, notes, reference_no, doc_id),
+            )
+            updated = conn.execute(
+                """
+                SELECT id, user_id, provider_id, shipment_id, doc_type, title, reference_no,
+                       file_name, mime_type, file_size, status, notes, created_at,
+                       CASE WHEN content_base64 != '' THEN 1 ELSE 0 END AS has_file
+                FROM connect_documents WHERE id = ?
+                """,
+                (doc_id,),
+            ).fetchone()
+
+        self._send_json(HTTPStatus.OK, {"document": _row_to_dict(updated)})
 
     def _patch_disruption(
         self, conn: sqlite3.Connection, user: sqlite3.Row, disruption_id: int, body: dict[str, Any]
@@ -1854,6 +2832,50 @@ class Relay360Handler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"deleted": True, "id": provider_id})
             return
 
+        if path.startswith("/api/connect/documents/"):
+            raw_id = path[len("/api/connect/documents/"):]
+            try:
+                doc_id = int(raw_id)
+            except ValueError:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid document id.")
+                return
+            doc = conn.execute("SELECT id, user_id FROM connect_documents WHERE id = ?", (doc_id,)).fetchone()
+            if not doc:
+                self._send_error_json(HTTPStatus.NOT_FOUND, "Document not found.")
+                return
+            if user["role"] != "admin" and doc["user_id"] != user["id"]:
+                self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized to delete this document.")
+                return
+            with conn:
+                conn.execute("DELETE FROM connect_documents WHERE id = ?", (doc_id,))
+            self._send_json(HTTPStatus.OK, {"deleted": True, "id": doc_id})
+            return
+
+        if path.startswith("/api/routes/history/"):
+            raw_id = path[len("/api/routes/history/"):]
+            try:
+                plan_id = int(raw_id)
+            except ValueError:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid route plan id.")
+                return
+
+            plan_row = conn.execute(
+                "SELECT id, user_id FROM route_plans WHERE id = ?", (plan_id,)
+            ).fetchone()
+            if not plan_row:
+                self._send_error_json(HTTPStatus.NOT_FOUND, "Route plan not found.")
+                return
+            if user["role"] != "admin" and plan_row["user_id"] != user["id"]:
+                self._send_error_json(
+                    HTTPStatus.FORBIDDEN, "Not authorized to delete this route plan."
+                )
+                return
+
+            with conn:
+                conn.execute("DELETE FROM route_plans WHERE id = ?", (plan_id,))
+            self._send_json(HTTPStatus.OK, {"deleted": True, "id": plan_id})
+            return
+
         self._send_error_json(HTTPStatus.NOT_FOUND, "API route not found.")
 
 
@@ -1885,7 +2907,7 @@ def run_server(host: str = "127.0.0.1", port: int = 8000) -> None:
     if os.environ.get("RELAY360_NO_RELOAD") != "1":
         watcher = threading.Thread(
             target=_watch_for_reload,
-            args=(server, [BASE_DIR / "server.py", BASE_DIR / "db.py"]),
+            args=(server, [BASE_DIR / "server.py", BASE_DIR / "db.py", BASE_DIR / "route_optimizer.py", BASE_DIR / "connect_seed.py"]),
             daemon=True,
         )
         watcher.start()
