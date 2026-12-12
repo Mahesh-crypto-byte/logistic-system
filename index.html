@@ -3,523 +3,1056 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RELAY360 | Dashboard</title>
-
-    <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-            font-family: Arial, sans-serif;
-        }
-
-        body {
-            background: #f3f6fa;
-            color: #172b4d;
-        }
-
-        .app {
-            display: flex;
-            min-height: 100vh;
-        }
-
-        .sidebar {
-            width: 245px;
-            background: #102b46;
-            color: white;
-            padding: 28px 18px;
-            flex-shrink: 0;
-        }
-
-        .logo {
-            font-size: 25px;
-            font-weight: bold;
-            margin: 5px 10px 40px;
-        }
-
-        .logo span {
-            color: #39c6b0;
-        }
-
-        .menu-label {
-            color: #9aafc4;
-            font-size: 11px;
-            margin: 25px 10px 12px;
-            letter-spacing: 1px;
-        }
-
-        .nav-btn {
-            display: block;
-            width: 100%;
-            padding: 13px 12px;
-            margin: 5px 0;
-            background: transparent;
-            color: #dce6ef;
-            border: none;
-            border-radius: 7px;
-            text-align: left;
-            font-size: 14px;
-            cursor: pointer;
-        }
-
-        .nav-btn:hover,
-        .nav-btn.active {
-            background: #1d4964;
-            color: #42d4bd;
-        }
-
-        .main {
-            flex: 1;
-            min-width: 0;
-        }
-
-        .topbar {
-            background: white;
-            padding: 22px 35px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            border-bottom: 1px solid #e4eaf0;
-        }
-
-        .topbar h2 {
-            font-size: 20px;
-        }
-
-        .user {
-            background: #e5f4f2;
-            color: #087e80;
-            padding: 10px 15px;
-            border-radius: 20px;
-            font-size: 13px;
-        }
-
-        .content {
-            padding: 35px;
-        }
-
-        .welcome {
-            margin-bottom: 28px;
-        }
-
-        .welcome h1 {
-            font-size: 27px;
-            margin-bottom: 9px;
-        }
-
-        .welcome p {
-            color: #718096;
-            line-height: 1.5;
-        }
-
-        .stats {
-            display: grid;
-            grid-template-columns: repeat(4, 1fr);
-            gap: 18px;
-            margin-bottom: 30px;
-        }
-
-        .stat-card {
-            background: white;
-            padding: 22px;
-            border-radius: 10px;
-            border: 1px solid #e5eaf0;
-        }
-
-        .stat-card p {
-            color: #718096;
-            font-size: 13px;
-            margin-bottom: 13px;
-        }
-
-        .stat-card h2 {
-            font-size: 27px;
-        }
-
-        .section-card {
-            background: white;
-            padding: 25px;
-            border-radius: 10px;
-            border: 1px solid #e5eaf0;
-            margin-bottom: 22px;
-        }
-
-        .section-card h3 {
-            margin-bottom: 18px;
-        }
-
-        .shipment {
-            display: flex;
-            justify-content: space-between;
-            gap: 12px;
-            padding: 15px 0;
-            border-top: 1px solid #edf0f4;
-            font-size: 14px;
-        }
-
-        .status {
-            color: #087e80;
-            font-weight: bold;
-        }
-
-        .module-description {
-            color: #718096;
-            line-height: 1.7;
-            margin-top: 10px;
-        }
-
-        .hidden {
-            display: none;
-        }
-
-        @media (max-width: 850px) {
-            .stats {
-                grid-template-columns: repeat(2, 1fr);
-            }
-        }
-
-        @media (max-width: 600px) {
-            .app {
-                display: block;
-            }
-
-            .sidebar {
-                width: 100%;
-            }
-
-            .stats {
-                grid-template-columns: 1fr;
-            }
-
-            .content {
-                padding: 20px;
-            }
-
-            .topbar {
-                padding: 18px;
-            }
-        }
-
-/* LOADLOOP form styling */
-
-#cargoForm {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px 20px;
-    margin-top: 20px;
-}
-
-#cargoForm label {
-    display: block;
-    font-size: 14px;
-    font-weight: bold;
-    margin-bottom: -7px;
-}
-
-#cargoForm input,
-#cargoForm select {
-    width: 100%;
-    padding: 12px;
-    border: 1px solid #dce3eb;
-    border-radius: 7px;
-    background: white;
-    font-size: 14px;
-}
-
-#cargoForm button {
-    width: fit-content;
-}
-
-@media (max-width: 650px) {
-    #cargoForm {
-        grid-template-columns: 1fr;
-    }
-}
-
-    </style>
+    <title>RELAY360 | Freight Command &amp; Shared Logistics</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/styles.css">
 </head>
 
 <body>
 
-<div class="app">
+<!-- =========================================================
+     AUTHENTICATION GATE (SPLIT TELEMETRY SHOWCASE + FORM)
+     ========================================================= -->
+<div id="authShell" class="auth-shell">
 
-    <aside class="sidebar">
+    <section class="auth-showcase" aria-label="RELAY360 Platform Overview">
+        <div class="auth-grid-bg" aria-hidden="true"></div>
 
-        <div class="logo">RELAY<span>360</span></div>
+        <div class="brand-lockup">
+            <div class="brand-mark" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="5" cy="12" r="2.5"></circle>
+                    <circle cx="19" cy="6" r="2.5"></circle>
+                    <circle cx="19" cy="18" r="2.5"></circle>
+                    <path d="M7.5 11.2L16.5 7"></path>
+                    <path d="M7.5 12.8L16.5 17"></path>
+                </svg>
+            </div>
+            <div class="brand-name">RELAY<span>360</span></div>
+        </div>
 
-        <p class="menu-label">MAIN MENU</p>
+        <div class="auth-hero-copy">
+            <div class="eyebrow-pill">
+                <span class="pulse-dot" aria-hidden="true"></span>
+                FREIGHT COMMAND SYSTEM
+            </div>
+            <h1>Move cargo smarter across every corridor.</h1>
+            <p>
+                Discover verified transporters, pool partial loads on shared vehicles,
+                coordinate milestones, and resolve route disruptions from one unified command deck.
+            </p>
+        </div>
 
-        <button class="nav-btn active" onclick="showPage('dashboard', this)">
-            ▦ Overview
-        </button>
+        <div class="corridor-visual" aria-hidden="true">
+            <div class="corridor-header">
+                <span>LIVE CORRIDOR NETWORK</span>
+                <span style="color:#39d6c0;">● TELEMETRY ONLINE</span>
+            </div>
 
-        <p class="menu-label">LOGISTICS SERVICES</p>
+            <svg class="corridor-svg" viewBox="0 0 460 110" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M26 55 C 95 16, 150 16, 210 55 C 270 94, 345 90, 430 42" stroke="rgba(57,214,192,0.28)" stroke-width="3" stroke-dasharray="6 6"/>
+                <path d="M26 55 C 95 16, 150 16, 210 55" stroke="#39d6c0" stroke-width="3" stroke-linecap="round"/>
+                <path d="M210 55 L 330 28" stroke="#ff5c28" stroke-width="2.5" stroke-dasharray="4 4"/>
 
-        <button class="nav-btn" onclick="showPage('connect', this)">
-            ◈ CONNECT
-        </button>
+                <circle cx="26" cy="55" r="7" fill="#0b1622" stroke="#39d6c0" stroke-width="3"/>
+                <text x="14" y="84" fill="#c7d4e2" font-family="JetBrains Mono, monospace" font-size="10">NASHIK</text>
 
-        <button class="nav-btn" onclick="showPage('loadloop', this)">
-            ⇄ LOADLOOP
-        </button>
+                <circle cx="122" cy="27" r="6" fill="#0b1622" stroke="#39d6c0" stroke-width="2.5"/>
+                <text x="95" y="15" fill="#8ea3b8" font-family="JetBrains Mono, monospace" font-size="10">BHIWANDI</text>
 
-        <button class="nav-btn" onclick="showPage('coordinate', this)">
-            ▤ COORDINATE
-        </button>
+                <circle cx="210" cy="55" r="8" fill="#39d6c0"/>
+                <text x="184" y="84" fill="#ffffff" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600">MUMBAI / JNPA</text>
 
-        <button class="nav-btn" onclick="showPage('routerescue', this)">
-            ↗️ ROUTERESCUE
-        </button>
+                <circle cx="330" cy="28" r="6" fill="#0b1622" stroke="#ff5c28" stroke-width="2.5"/>
+                <text x="315" y="16" fill="#ff9470" font-family="JetBrains Mono, monospace" font-size="10">DELHI</text>
 
-        <p class="menu-label">ANALYTICS</p>
+                <circle cx="430" cy="42" r="7" fill="#0b1622" stroke="#39d6c0" stroke-width="3"/>
+                <text x="382" y="70" fill="#c7d4e2" font-family="JetBrains Mono, monospace" font-size="10">BENGALURU</text>
+            </svg>
 
-        <button class="nav-btn" onclick="showPage('insights', this)">
-            ◷ INSIGHTS
-        </button>
+            <div class="corridor-stats">
+                <div class="corridor-stat">
+                    <strong>CONNECT</strong>
+                    <span>Verified Partners</span>
+                </div>
+                <div class="corridor-stat">
+                    <strong>LOADLOOP</strong>
+                    <span>Shared Capacity</span>
+                </div>
+                <div class="corridor-stat">
+                    <strong>RESCUE</strong>
+                    <span>Rapid Rerouting</span>
+                </div>
+            </div>
+        </div>
+    </section>
 
+    <section class="auth-panel" aria-label="Authentication">
+        <div class="auth-card">
+            <div class="auth-card-head">
+                <h2>Access your workspace</h2>
+                <p>Sign in with your business account or create one in seconds.</p>
+            </div>
+
+            <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
+                <button id="tabLogin" type="button" role="tab" aria-selected="true" class="auth-tab active" onclick="switchAuthTab('login')">Sign In</button>
+                <button id="tabRegister" type="button" role="tab" aria-selected="false" class="auth-tab" onclick="switchAuthTab('register')">Create Account</button>
+            </div>
+
+            <div id="authError" class="auth-error hidden" role="alert"></div>
+
+            <form id="loginForm" class="auth-form" onsubmit="handleLogin(event)">
+                <div class="field-group">
+                    <label for="loginEmail">Work Email</label>
+                    <input type="email" id="loginEmail" placeholder="demo@relay360.in" autocomplete="email" required>
+                </div>
+
+                <div class="field-group">
+                    <label for="loginPassword">Password</label>
+                    <input type="password" id="loginPassword" placeholder="Enter your password" autocomplete="current-password" required>
+                </div>
+
+                <button type="submit" class="btn btn-primary btn-full" style="margin-top:6px;">
+                    Sign In to Dashboard
+                </button>
+            </form>
+
+            <form id="registerForm" class="auth-form hidden" onsubmit="handleRegister(event)">
+                <div class="field-group">
+                    <label for="regName">Full Name</label>
+                    <input type="text" id="regName" placeholder="Aarav Mehta" autocomplete="name" required>
+                </div>
+
+                <div class="field-group">
+                    <label for="regBusiness">Business / Company Name</label>
+                    <input type="text" id="regBusiness" placeholder="Mehta Agro Exports" autocomplete="organization" required>
+                </div>
+
+                <div class="field-group">
+                    <label for="regEmail">Work Email</label>
+                    <input type="email" id="regEmail" placeholder="name@company.com" autocomplete="email" required>
+                </div>
+
+                <div class="field-group">
+                    <label for="regPassword">Password (minimum 8 characters)</label>
+                    <input type="password" id="regPassword" minlength="8" placeholder="Create a strong password" autocomplete="new-password" required>
+                </div>
+
+                <button type="submit" class="btn btn-primary btn-full" style="margin-top:6px;">
+                    Create Business Account
+                </button>
+            </form>
+
+            <div class="demo-box">
+                <div class="demo-label">Quick Demo Access</div>
+                <div class="demo-actions">
+                    <button type="button" class="demo-pill-btn" onclick="fillDemoCredentials('demo@relay360.in', 'Relay360@123')">
+                        <strong>Business User</strong>
+                        <span>demo@relay360.in</span>
+                    </button>
+                    <button type="button" class="demo-pill-btn" onclick="fillDemoCredentials('admin@relay360.in', 'Admin360@123')">
+                        <strong>Admin Operator</strong>
+                        <span>admin@relay360.in</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+</div>
+
+<!-- =========================================================
+     MAIN APPLICATION WORKSPACE
+     ========================================================= -->
+<div id="appShell" class="app hidden">
+
+    <div id="sidebarBackdrop" class="sidebar-backdrop" onclick="closeMobileSidebar()"></div>
+
+    <aside id="sidebar" class="sidebar" aria-label="Primary Navigation">
+        <div class="sidebar-top">
+            <div class="sidebar-brand">
+                <div class="brand-lockup">
+                    <div class="brand-mark" style="width:34px;height:34px;border-radius:9px;" aria-hidden="true">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="5" cy="12" r="2.5"></circle>
+                            <circle cx="19" cy="6" r="2.5"></circle>
+                            <circle cx="19" cy="18" r="2.5"></circle>
+                            <path d="M7.5 11.2L16.5 7"></path>
+                            <path d="M7.5 12.8L16.5 17"></path>
+                        </svg>
+                    </div>
+                    <div class="brand-name" style="font-size:21px;">RELAY<span>360</span></div>
+                </div>
+                <button type="button" class="sidebar-close" aria-label="Close navigation menu" onclick="closeMobileSidebar()">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                        <path d="M18 6L6 18M6 6l12 12"/>
+                    </svg>
+                </button>
+            </div>
+
+            <p class="menu-label">Command</p>
+            <button type="button" class="nav-btn active" data-page="dashboard" aria-current="page" onclick="showPage('dashboard', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+                Overview
+            </button>
+
+            <p class="menu-label">Logistics Services</p>
+            <button type="button" class="nav-btn" data-page="connect" onclick="showPage('connect', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.78 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.73 0-1.25.4-1.51 1z"/></svg>
+                CONNECT
+            </button>
+
+            <button type="button" class="nav-btn" data-page="loadloop" onclick="showPage('loadloop', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+                LOADLOOP
+            </button>
+
+            <button type="button" class="nav-btn" data-page="coordinate" onclick="showPage('coordinate', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                COORDINATE
+            </button>
+
+            <button type="button" class="nav-btn" data-page="routerescue" onclick="showPage('routerescue', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                ROUTERESCUE
+                <span class="nav-tag">LIVE</span>
+            </button>
+
+            <p class="menu-label">Monitoring &amp; Analytics</p>
+            <button type="button" class="nav-btn" data-page="telemetry" onclick="showPage('telemetry', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
+                TELEMETRY
+                <span class="nav-tag" style="background:rgba(57,214,192,0.18); color:#39d6c0;">IOT</span>
+            </button>
+
+            <button type="button" class="nav-btn" data-page="insights" onclick="showPage('insights', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+                INSIGHTS
+            </button>
+        </div>
+
+        <div class="sidebar-footer">
+            <div class="rail-status-line">
+                <span class="pulse-dot" style="width:6px;height:6px;" aria-hidden="true"></span>
+                API &amp; SQLITE SYNCED
+            </div>
+            <p>Authenticated session active. All cargo, quotes, and shipments persist in real time.</p>
+        </div>
     </aside>
-
 
     <main class="main">
 
         <header class="topbar">
-            <h2 id="page-title">Dashboard Overview</h2>
-            <div class="user">Business Account</div>
-        </header>
+            <div class="topbar-left">
+                <button type="button" class="menu-toggle" aria-label="Open navigation menu" onclick="openMobileSidebar()">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                        <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
+                    </svg>
+                </button>
+                <div class="topbar-title-wrap">
+                    <div id="page-eyebrow" class="topbar-subtitle">Operations Deck</div>
+                    <h2 id="page-title">Dashboard Overview</h2>
+                </div>
+            </div>
 
+            <div class="topbar-right">
+                <span id="topbarRole" class="role-badge">business</span>
+                <div class="user-chip">
+                    <div id="topbarAvatar" class="user-avatar">AM</div>
+                    <div id="topbarUser" class="user-meta">Business Account</div>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="handleLogout()">Logout</button>
+            </div>
+        </header>
 
         <div class="content">
 
-            <section id="dashboard">
+            <!-- ================= OVERVIEW ================= -->
+            <section id="dashboard" class="page-section">
 
-                <div class="welcome">
-                    <h1>Welcome to RELAY360</h1>
-                    <p>
-                        Manage your logistics operations,
-                        connect with partners and coordinate
-                        shipments from one place.
-                    </p>
+                <div class="command-banner">
+                    <div class="command-banner-text">
+                        <h2 id="welcomeHeading">Welcome to RELAY360</h2>
+                        <p>
+                            Coordinate active freight corridors, match shared vehicle capacity in LOADLOOP,
+                            and manage partner quotations from one live workspace.
+                        </p>
+                    </div>
+                    <div class="hero-actions">
+                        <button type="button" class="btn btn-primary" onclick="navigateToPage('loadloop')">+ Post Cargo</button>
+                        <button type="button" class="btn btn-signal" onclick="navigateToPage('routerescue')">Report Disruption</button>
+                    </div>
                 </div>
 
                 <div class="stats">
-
                     <div class="stat-card">
-                        <p>Active Shipments</p>
-                        <h2>12</h2>
+                        <div class="stat-top">
+                            <span class="stat-label">Active Shipments</span>
+                            <div class="stat-icon" aria-hidden="true">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>
+                            </div>
+                        </div>
+                        <h2 id="statActiveShipments">00</h2>
+                        <div class="stat-sub">IN-FLIGHT CORRIDORS</div>
+                    </div>
+
+                    <div class="stat-card accent-navy">
+                        <div class="stat-top">
+                            <span class="stat-label">Logistics Partners</span>
+                            <div class="stat-icon" aria-hidden="true">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                            </div>
+                        </div>
+                        <h2 id="statLogisticsPartners">00</h2>
+                        <div class="stat-sub">VERIFIED PROVIDERS</div>
+                    </div>
+
+                    <div class="stat-card accent-signal">
+                        <div class="stat-top">
+                            <span class="stat-label">Pending Requests</span>
+                            <div class="stat-icon" style="color:var(--accent-signal);" aria-hidden="true">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                            </div>
+                        </div>
+                        <h2 id="statPendingRequests">00</h2>
+                        <div class="stat-sub">AWAITING QUOTATION</div>
                     </div>
 
                     <div class="stat-card">
-                        <p>Logistics Partners</p>
-                        <h2>28</h2>
+                        <div class="stat-top">
+                            <span class="stat-label">Avg Charge / Km</span>
+                            <div class="stat-icon" aria-hidden="true">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v12M8 10h8M8 14h6"/></svg>
+                            </div>
+                        </div>
+                        <h2 id="statAvgRatePerKm">₹0/km</h2>
+                        <div class="stat-sub">CORRIDOR FREIGHT INDEX</div>
+                    </div>
+                </div>
+
+                <!-- Route, Medium & Charge/Km Calculator -->
+                <div id="freightCalculatorSection" class="section-card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Freight Route &amp; Charge / Km Calculator</h3>
+                            <p class="card-subtitle">Calculate the exact route, transport medium, per-kilometer charge, and total freight cost</p>
+                        </div>
+                        <span class="badge badge-teal">Live Rate Engine</span>
                     </div>
 
-                    <div class="stat-card">
-                        <p>Pending Requests</p>
-                        <h2>05</h2>
+                    <div class="calc-grid">
+                        <form id="freightCalcForm" class="grid-form" onsubmit="calculateFreightRate(event)">
+                            <div class="field-group">
+                                <label for="calcGoodsType">Goods Being Sent</label>
+                                <select id="calcGoodsType" required>
+                                    <option value="General Goods">General Goods</option>
+                                    <option value="Food Products">Food Products</option>
+                                    <option value="Textiles">Textiles</option>
+                                    <option value="Electronics">Electronics</option>
+                                    <option value="Refrigerated Goods">Refrigerated Goods</option>
+                                    <option value="Industrial Machinery">Industrial Machinery</option>
+                                </select>
+                            </div>
+
+                            <div class="field-group">
+                                <label for="calcWeight">Weight (Tonnes)</label>
+                                <input type="number" id="calcWeight" value="2.0" min="0.1" step="0.1" required>
+                            </div>
+
+                            <div class="field-group">
+                                <label for="calcOrigin">Origin Location</label>
+                                <input type="text" id="calcOrigin" list="hubLocations" value="Nashik" placeholder="Nashik" oninput="previewCorridorDistance()" required>
+                            </div>
+
+                            <div class="field-group">
+                                <label for="calcDestination">Destination Location</label>
+                                <input type="text" id="calcDestination" list="hubLocations" value="JNPA" placeholder="JNPA" oninput="previewCorridorDistance()" required>
+                            </div>
+
+                            <div class="field-group full-span">
+                                <label>Transport Medium</label>
+                                <div class="medium-selector" role="group" aria-label="Select transport medium">
+                                    <button type="button" class="medium-btn active" data-medium="Road" onclick="selectCalcMedium('Road', this)">
+                                        Road
+                                        <span>₹30/km base</span>
+                                    </button>
+                                    <button type="button" class="medium-btn" data-medium="Rail" onclick="selectCalcMedium('Rail', this)">
+                                        Rail
+                                        <span>₹22/km base</span>
+                                    </button>
+                                    <button type="button" class="medium-btn" data-medium="Sea" onclick="selectCalcMedium('Sea', this)">
+                                        Sea
+                                        <span>₹14/km base</span>
+                                    </button>
+                                    <button type="button" class="medium-btn" data-medium="Air" onclick="selectCalcMedium('Air', this)">
+                                        Air
+                                        <span>₹92/km base</span>
+                                    </button>
+                                </div>
+                                <input type="hidden" id="calcMedium" value="Road">
+                            </div>
+
+                            <div class="field-group full-span">
+                                <label for="calcDistance">Route Distance (km) <span style="font-weight:400; color:var(--text-muted);">(auto-filled for known corridors)</span></label>
+                                <input type="number" id="calcDistance" min="1" step="1" placeholder="Auto-detected or enter km">
+                            </div>
+
+                            <div class="full-span">
+                                <button type="submit" class="btn btn-primary btn-full">Calculate Route &amp; Charge / Km</button>
+                            </div>
+                        </form>
+
+                        <datalist id="hubLocations">
+                            <option value="Mumbai"></option>
+                            <option value="JNPA"></option>
+                            <option value="Nashik"></option>
+                            <option value="Pune"></option>
+                            <option value="Delhi"></option>
+                            <option value="Bengaluru"></option>
+                            <option value="Surat"></option>
+                            <option value="Ahmedabad"></option>
+                            <option value="Chennai"></option>
+                            <option value="Hyderabad"></option>
+                        </datalist>
+
+                        <div class="calc-result-panel" aria-live="polite">
+                            <div class="calc-route-track">
+                                <div class="calc-route-label">ASSIGNED CORRIDOR ROUTE</div>
+                                <div id="calcResultRoute" class="calc-route-path">Nashik → Igatpuri → Bhiwandi → JNPA</div>
+                            </div>
+
+                            <div class="calc-kpis">
+                                <div class="calc-kpi-box accent-box">
+                                    <span>Charge per Kilometer</span>
+                                    <strong id="calcResultRateKm" class="mono">₹30.00 / km</strong>
+                                </div>
+                                <div class="calc-kpi-box">
+                                    <span>Total Freight Charge</span>
+                                    <strong id="calcResultTotal" class="mono">₹0</strong>
+                                </div>
+                                <div class="calc-kpi-box">
+                                    <span>Medium &amp; Distance</span>
+                                    <strong id="calcResultMediumDist">Road · 195 km</strong>
+                                </div>
+                                <div class="calc-kpi-box">
+                                    <span>Goods &amp; Est. Transit</span>
+                                    <strong id="calcResultGoodsTransit">General · 4h</strong>
+                                </div>
+                            </div>
+
+                            <div id="calcFormulaNote" class="calc-formula-note">
+                                Select goods, locations, and medium to calculate exact per-km pricing.
+                            </div>
+
+                            <div class="item-actions" style="margin-top:0;">
+                                <button id="saveCalcShipmentBtn" type="button" class="btn btn-primary btn-sm hidden" onclick="dispatchCalculatedShipment()">
+                                    + Save as Active Shipment
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="two-col-grid">
+                    <div class="section-card">
+                        <div class="card-header">
+                            <div>
+                                <h3>Recent Shipments</h3>
+                                <p class="card-subtitle">Live dispatch status across your corridors</p>
+                            </div>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="navigateToPage('coordinate')">Manage All</button>
+                        </div>
+                        <div id="recentShipmentsList">
+                            <div class="skeleton-line"></div>
+                            <div class="skeleton-line"></div>
+                        </div>
                     </div>
 
-                    <div class="stat-card">
-                        <p>Estimated Savings</p>
-                        <h2>₹18,000</h2>
-                    </div>
+                    <div class="section-card">
+                        <div class="card-header">
+                            <div>
+                                <h3>Platform Modules</h3>
+                                <p class="card-subtitle">Jump directly to an operational workflow</p>
+                            </div>
+                        </div>
+                        <div class="module-tiles">
+                            <button type="button" class="module-tile" onclick="navigateToPage('connect')">
+                                <div class="module-tile-icon" aria-hidden="true">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                                </div>
+                                <div>
+                                    <strong>CONNECT</strong>
+                                    <span>Discover transporters, warehouses &amp; customs brokers.</span>
+                                </div>
+                            </button>
 
+                            <button type="button" class="module-tile" onclick="navigateToPage('loadloop')">
+                                <div class="module-tile-icon" aria-hidden="true">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+                                </div>
+                                <div>
+                                    <strong>LOADLOOP</strong>
+                                    <span>Share truck capacity &amp; split costs along compatible routes.</span>
+                                </div>
+                            </button>
+
+                            <button type="button" class="module-tile" onclick="navigateToPage('coordinate')">
+                                <div class="module-tile-icon" aria-hidden="true">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                                </div>
+                                <div>
+                                    <strong>COORDINATE</strong>
+                                    <span>Track shipments, update milestones &amp; manage quotes.</span>
+                                </div>
+                            </button>
+
+                            <button type="button" class="module-tile is-rescue" onclick="navigateToPage('routerescue')">
+                                <div class="module-tile-icon" aria-hidden="true">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                                </div>
+                                <div>
+                                    <strong>ROUTERESCUE</strong>
+                                    <span>Report delays and get instant rescue carrier suggestions.</span>
+                                </div>
+                            </button>
+
+                            <button type="button" class="module-tile" onclick="navigateToPage('telemetry')">
+                                <div class="module-tile-icon" aria-hidden="true">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
+                                </div>
+                                <div>
+                                    <strong>TELEMETRY</strong>
+                                    <span>Track live weather, cargo temperature, vehicle sensors &amp; equipment health.</span>
+                                </div>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+            </section>
+
+            <!-- ================= CONNECT ================= -->
+            <section id="connect" class="page-section hidden">
+
+                <div class="page-hero">
+                    <div>
+                        <h1>Service Provider Hub</h1>
+                        <p>Search verified transporters, warehouses, freight forwarders, and customs brokers.</p>
+                    </div>
                 </div>
 
                 <div class="section-card">
-                    <h3>Recent Shipments</h3>
+                    <div class="filter-toolbar">
+                        <div class="search-wrap">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                            </svg>
+                            <input
+                                type="text"
+                                id="providerSearch"
+                                class="control-input"
+                                placeholder="Search by provider name, city, or service..."
+                                aria-label="Search logistics providers"
+                                oninput="filterProviders()"
+                            >
+                        </div>
 
-                    <div class="shipment">
-                        <span>Mumbai → Delhi</span>
-                        <span class="status">In Transit</span>
+                        <div class="pill-bar" role="group" aria-label="Filter providers by category">
+                            <button type="button" class="filter-pill active" data-category="all" onclick="selectProviderCategory('all', this)">All Services</button>
+                            <button type="button" class="filter-pill" data-category="Transporter" onclick="selectProviderCategory('Transporter', this)">Transporters</button>
+                            <button type="button" class="filter-pill" data-category="Warehouse" onclick="selectProviderCategory('Warehouse', this)">Warehouses</button>
+                            <button type="button" class="filter-pill" data-category="Freight Forwarder" onclick="selectProviderCategory('Freight Forwarder', this)">Freight Forwarders</button>
+                            <button type="button" class="filter-pill" data-category="Customs Broker" onclick="selectProviderCategory('Customs Broker', this)">Customs Brokers</button>
+                        </div>
+                        <input type="hidden" id="providerCategory" value="all">
                     </div>
+                </div>
 
-                    <div class="shipment">
-                        <span>Nashik → JNPA</span>
-                        <span class="status">Processing</span>
+                <!-- Admin-only Partner Creation -->
+                <div id="adminAddProviderCard" class="section-card hidden">
+                    <div class="card-header">
+                        <div>
+                            <h3>Add Logistics Partner</h3>
+                            <p class="card-subtitle">Admin-only directory management</p>
+                        </div>
+                        <span class="badge badge-neutral">Admin Control</span>
                     </div>
+                    <form id="addProviderForm" class="grid-form" onsubmit="addProvider(event)">
+                        <div class="field-group">
+                            <label for="newProviderName">Provider Name</label>
+                            <input type="text" id="newProviderName" placeholder="Deccan Express" required>
+                        </div>
 
-                    <div class="shipment">
-                        <span>Pune → Bengaluru</span>
-                        <span class="status">Pending</span>
-                    </div>
+                        <div class="field-group">
+                            <label for="newProviderCategory">Category</label>
+                            <select id="newProviderCategory" required>
+                                <option value="Transporter">Transporter</option>
+                                <option value="Warehouse">Warehouse</option>
+                                <option value="Freight Forwarder">Freight Forwarder</option>
+                                <option value="Customs Broker">Customs Broker</option>
+                            </select>
+                        </div>
 
+                        <div class="field-group">
+                            <label for="newProviderLocation">Location</label>
+                            <input type="text" id="newProviderLocation" placeholder="Pune" required>
+                        </div>
+
+                        <div class="field-group">
+                            <label for="newProviderService">Service Description</label>
+                            <input type="text" id="newProviderService" placeholder="Cold-chain transport" required>
+                        </div>
+
+                        <div class="field-group full-span">
+                            <label for="newProviderPrice">Indicative Price</label>
+                            <input type="text" id="newProviderPrice" placeholder="₹16,500 or Request quote">
+                        </div>
+
+                        <div class="full-span">
+                            <button type="submit" class="btn btn-primary">Add Provider to Directory</button>
+                        </div>
+                    </form>
                 </div>
 
                 <div class="section-card">
-                    <h3>Platform Modules</h3>
-                    <p class="module-description">
-                        CONNECT helps you discover logistics partners.
-                        LOADLOOP enables shared transportation.
-                        COORDINATE manages shipment activities and documents.
-                        ROUTERESCUE handles disruptions.
-                        INSIGHTS provides business and shipment analytics.
-                    </p>
+                    <div class="card-header">
+                        <div>
+                            <h3>Available Service Providers</h3>
+                            <p class="card-subtitle">Request a binding quotation directly into your COORDINATE queue</p>
+                        </div>
+                        <span id="providerCountBadge" class="badge badge-teal">0 Providers</span>
+                    </div>
+                    <div id="providerList" class="provider-grid"></div>
                 </div>
 
             </section>
 
+            <!-- ================= LOADLOOP ================= -->
+            <section id="loadloop" class="page-section hidden">
 
-            
-<section id="connect" class="hidden">
+                <div class="page-hero">
+                    <div>
+                        <h1>LOADLOOP Capacity Pool</h1>
+                        <p>Post your cargo and share vehicle capacity with compatible shippers along the same corridor.</p>
+                    </div>
+                    <button type="button" class="btn btn-primary" onclick="findCargoMatches()">
+                        Find Compatible Matches
+                    </button>
+                </div>
 
-    <div class="welcome">
-        <h1>Service Provider Hub</h1>
-        <p>Find the right logistics partners for your business.</p>
-    </div>
+                <div class="split-workspace">
+                    <div class="section-card">
+                        <div class="card-header">
+                            <div>
+                                <h3>Post Your Cargo</h3>
+                                <p class="card-subtitle">Enter shipment specs to unlock shared-truck savings</p>
+                            </div>
+                        </div>
 
-    <div class="section-card">
+                        <form id="cargoForm" class="grid-form" onsubmit="addCargo(event)">
+                            <div class="field-group full-span">
+                                <label for="cargoBusiness">Business Name</label>
+                                <input type="text" id="cargoBusiness" placeholder="Enter your business name" required>
+                            </div>
 
-        <h3>Find Logistics Partners</h3>
+                            <div class="field-group">
+                                <label for="cargoPickup">Pickup Location</label>
+                                <input type="text" id="cargoPickup" placeholder="Nashik" required>
+                            </div>
 
-        <input
-            type="text"
-            id="providerSearch"
-            placeholder="Search by provider name or location..."
-            oninput="filterProviders()"
-            style="width:100%; padding:13px; border:1px solid #dce3eb; border-radius:7px; margin-bottom:15px;"
-        >
+                            <div class="field-group">
+                                <label for="cargoDestination">Destination</label>
+                                <input type="text" id="cargoDestination" placeholder="JNPA" required>
+                            </div>
 
-        <select
-            id="providerCategory"
-            onchange="filterProviders()"
-            style="width:100%; padding:13px; border:1px solid #dce3eb; border-radius:7px;"
-        >
-            <option value="all">All Service Categories</option>
-            <option value="Transporter">Transporters</option>
-            <option value="Warehouse">Warehouses</option>
-            <option value="Freight Forwarder">Freight Forwarders</option>
-            <option value="Customs Broker">Customs Brokers</option>
-        </select>
+                            <div class="field-group">
+                                <label for="cargoWeight">Cargo Weight (Tonnes)</label>
+                                <input type="number" id="cargoWeight" placeholder="2.0" min="0.1" step="0.1" required>
+                            </div>
 
-    </div>
+                            <div class="field-group">
+                                <label for="cargoDate">Shipment Date</label>
+                                <input type="date" id="cargoDate" required>
+                            </div>
 
-    <div class="section-card">
-        <h3>Available Service Providers</h3>
-        <div id="providerList"></div>
-    </div>
+                            <div class="field-group">
+                                <label for="cargoType">Cargo Type</label>
+                                <select id="cargoType" required>
+                                    <option value="">Select cargo type</option>
+                                    <option value="General">General Goods</option>
+                                    <option value="Food">Food Products</option>
+                                    <option value="Textiles">Textiles</option>
+                                    <option value="Electronics">Electronics</option>
+                                    <option value="Refrigerated">Refrigerated Goods</option>
+                                </select>
+                            </div>
 
-</section>
+                            <div class="field-group">
+                                <label for="cargoHandling">Special Handling</label>
+                                <select id="cargoHandling" required>
+                                    <option value="Standard">Standard</option>
+                                    <option value="Refrigerated">Refrigerated</option>
+                                </select>
+                            </div>
 
+                            <div class="full-span" style="margin-top:6px;">
+                                <button type="submit" class="btn btn-primary btn-full">Post Cargo to LOADLOOP</button>
+                            </div>
+                        </form>
+                    </div>
 
+                    <div>
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Your Posted Shipments</h3>
+                                    <p class="card-subtitle">Active cargo waiting for vehicle consolidation</p>
+                                </div>
+                            </div>
+                            <div id="cargoList"></div>
+                        </div>
 
-            
-<section id="loadloop" class="hidden">
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Compatible Vehicle Matches</h3>
+                                    <p class="card-subtitle">Routes, handling specs &amp; co-shipper split calculations</p>
+                                </div>
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="findCargoMatches()">Run Match</button>
+                            </div>
+                            <div id="matchResults">
+                                <div class="empty-state">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+                                    <h4>Ready to match capacity</h4>
+                                    <p>Post a cargo request (for example Nashik → JNPA, Refrigerated) and click Run Match to inspect shared quotes.</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
 
-    <div class="welcome">
-        <h1>LOADLOOP</h1>
-        <p>Share transportation capacity. Reduce logistics costs.</p>
-    </div>
-
-    <div class="section-card">
-
-        <h3>Post Your Cargo</h3>
-
-        <p class="module-description">
-            Enter your shipment details to find businesses
-            travelling along a compatible route.
-        </p>
-
-        <form id="cargoForm" onsubmit="addCargo(event)">
-
-            <label>Business Name</label>
-            <input type="text" id="cargoBusiness"
-                placeholder="Enter your business name" required>
-
-            <label>Pickup Location</label>
-            <input type="text" id="cargoPickup"
-                placeholder="Example: Nashik" required>
-
-            <label>Destination</label>
-            <input type="text" id="cargoDestination"
-                placeholder="Example: JNPA" required>
-
-            <label>Cargo Weight (Tonnes)</label>
-            <input type="number" id="cargoWeight"
-                placeholder="Example: 2" min="0.1" step="0.1" required>
-
-            <label>Shipment Date</label>
-            <input type="date" id="cargoDate" required>
-
-            <label>Cargo Type</label>
-            <select id="cargoType" required>
-                <option value="">Select cargo type</option>
-                <option value="General">General Goods</option>
-                <option value="Food">Food Products</option>
-                <option value="Textiles">Textiles</option>
-                <option value="Electronics">Electronics</option>
-                <option value="Refrigerated">Refrigerated Goods</option>
-            </select>
-
-            <label>Special Handling</label>
-            <select id="cargoHandling" required>
-                <option value="Standard">Standard</option>
-                <option value="Refrigerated">Refrigerated</option>
-            </select>
-
-            <button type="submit"
-                style="background:#087e80;color:white;padding:12px 22px;border:0;border-radius:7px;margin-top:20px;cursor:pointer;">
-                Post Cargo
-            </button>
-
-        </form>
-
-    </div>
-
-    <div class="section-card">
-        <h3>Your Posted Shipments</h3>
-        <div id="cargoList">
-            <p>No shipments posted yet.</p>
-        </div>
-    </div>
-
-<div class="section-card">
-
-    <h3>Find Compatible Shipments</h3>
-
-    <p class="module-description">
-        Discover businesses with compatible routes,
-        shipment dates and cargo requirements.
-    </p>
-
-    <button onclick="findCargoMatches()"
-        style="background:#087e80;color:white;padding:12px 22px;border:0;border-radius:7px;margin-top:15px;cursor:pointer;">
-        Find Matches
-    </button>
-
-    <div id="matchResults" style="margin-top:20px;">
-        <p>No matching search performed yet.</p>
-    </div>
-
-</div>
-
-</section>
-
-
-
-            <section id="coordinate" class="hidden">
-                <h1>COORDINATE</h1>
-                <p class="module-description">
-                    Manage shipment tasks, documents,
-                    partner communication and milestone updates.
-                </p>
             </section>
 
+            <!-- ================= COORDINATE ================= -->
+            <section id="coordinate" class="page-section hidden">
+                <div class="page-hero">
+                    <div>
+                        <h1>Shipment Coordination</h1>
+                        <p>Create shipments, update live transit statuses, and manage partner quotation lifecycles.</p>
+                    </div>
+                </div>
 
-            <section id="routerescue" class="hidden">
-                <h1>ROUTERESCUE</h1>
-                <p class="module-description">
-                    Report shipment disruptions and explore
-                    alternative logistics partners.
-                </p>
+                <div class="section-card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Dispatch New Shipment</h3>
+                            <p class="card-subtitle">Log goods, transport medium, corridor distance, and automatic ₹/km rate</p>
+                        </div>
+                    </div>
+                    <form id="createShipmentForm" class="grid-form" onsubmit="createShipment(event)">
+                        <div class="field-group">
+                            <label for="newShipmentRoute">Route</label>
+                            <input type="text" id="newShipmentRoute" placeholder="Nashik → JNPA" required>
+                        </div>
+
+                        <div class="field-group">
+                            <label for="newShipmentPartner">Logistics Partner</label>
+                            <input type="text" id="newShipmentPartner" placeholder="Western Transport Services">
+                        </div>
+
+                        <div class="field-group">
+                            <label for="newShipmentGoods">Goods Type</label>
+                            <select id="newShipmentGoods">
+                                <option value="General Goods">General Goods</option>
+                                <option value="Food Products">Food Products</option>
+                                <option value="Textiles">Textiles</option>
+                                <option value="Electronics">Electronics</option>
+                                <option value="Refrigerated Goods">Refrigerated Goods</option>
+                                <option value="Industrial Machinery">Industrial Machinery</option>
+                            </select>
+                        </div>
+
+                        <div class="field-group">
+                            <label for="newShipmentMedium">Transport Medium</label>
+                            <select id="newShipmentMedium">
+                                <option value="Road">Road</option>
+                                <option value="Rail">Rail</option>
+                                <option value="Sea">Sea</option>
+                                <option value="Air">Air</option>
+                            </select>
+                        </div>
+
+                        <div class="field-group">
+                            <label for="newShipmentDistance">Distance (km)</label>
+                            <input type="number" id="newShipmentDistance" min="1" step="1" value="195" required>
+                        </div>
+
+                        <div class="field-group">
+                            <label for="newShipmentStatus">Initial Status</label>
+                            <select id="newShipmentStatus">
+                                <option value="Pending">Pending</option>
+                                <option value="Processing">Processing</option>
+                                <option value="In Transit">In Transit</option>
+                                <option value="Delivered">Delivered</option>
+                            </select>
+                        </div>
+
+                        <div class="full-span">
+                            <button type="submit" class="btn btn-primary">Create Shipment</button>
+                        </div>
+                    </form>
+                </div>
+
+                <div class="two-col-grid">
+                    <div class="section-card">
+                        <div class="card-header">
+                            <div>
+                                <h3>Active &amp; Past Shipments</h3>
+                                <p class="card-subtitle">Change status inline to update telemetry</p>
+                            </div>
+                        </div>
+                        <div id="coordinateShipmentsList"></div>
+                    </div>
+
+                    <div class="section-card">
+                        <div class="card-header">
+                            <div>
+                                <h3>Quotation Requests</h3>
+                                <p class="card-subtitle">Accept, quote, or cancel partner requests</p>
+                            </div>
+                        </div>
+                        <div id="coordinateQuotationsList"></div>
+                    </div>
+                </div>
             </section>
 
+            <!-- ================= ROUTERESCUE ================= -->
+            <section id="routerescue" class="page-section hidden">
+                <div class="page-hero">
+                    <div>
+                        <h1>ROUTERESCUE</h1>
+                        <p>Escalate transit delays, link impacted shipments, and get alternative carrier recommendations.</p>
+                    </div>
+                </div>
 
-            <section id="insights" class="hidden">
-                <h1>INSIGHTS</h1>
-                <p class="module-description">
-                    Monitor shipment progress, logistics expenses
-                    and estimated savings.
-                </p>
+                <div class="split-workspace">
+                    <div class="section-card urgent-card">
+                        <div class="card-header">
+                            <div>
+                                <h3>Report Disruption</h3>
+                                <p class="card-subtitle">Flag delays immediately to receive a rescue partner assignment</p>
+                            </div>
+                            <span class="badge badge-danger">Incident Triage</span>
+                        </div>
+                        <form id="disruptionForm" class="grid-form" onsubmit="reportDisruption(event)">
+                            <div class="field-group full-span">
+                                <label for="disruptionShipmentId">Affected Shipment</label>
+                                <select id="disruptionShipmentId">
+                                    <option value="">Optional: Link an existing shipment</option>
+                                </select>
+                            </div>
+
+                            <div class="field-group">
+                                <label for="disruptionRoute">Route</label>
+                                <input type="text" id="disruptionRoute" placeholder="Mumbai → Delhi" required>
+                            </div>
+
+                            <div class="field-group">
+                                <label for="disruptionSeverity">Severity</label>
+                                <select id="disruptionSeverity">
+                                    <option value="Low">Low</option>
+                                    <option value="Medium" selected>Medium</option>
+                                    <option value="High">High</option>
+                                    <option value="Critical">Critical</option>
+                                </select>
+                            </div>
+
+                            <div class="field-group full-span">
+                                <label for="disruptionIssue">Issue Summary</label>
+                                <input type="text" id="disruptionIssue" placeholder="Highway delay / vehicle breakdown" required>
+                            </div>
+
+                            <div class="full-span">
+                                <button type="submit" class="btn btn-signal btn-full">Report Disruption &amp; Assign Rescue</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <div class="section-card">
+                        <div class="card-header">
+                            <div>
+                                <h3>Disruption Log</h3>
+                                <p class="card-subtitle">Active incidents and recommended standby carriers</p>
+                            </div>
+                        </div>
+                        <div id="disruptionList"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ================= TELEMETRY ================= -->
+            <section id="telemetry" class="page-section hidden">
+                <div class="page-hero">
+                    <div>
+                        <h1>Live Weather, Vehicle &amp; Equipment Telemetry</h1>
+                        <p>Monitor real-time route weather, ambient &amp; cargo bay temperatures, engine diagnostics, and equipment performance.</p>
+                    </div>
+                    <div class="hero-actions">
+                        <button id="liveTelemetryBtn" type="button" class="btn btn-secondary live-toggle" onclick="toggleTelemetryStream()">
+                            Live Stream: OFF
+                        </button>
+                        <button type="button" class="btn btn-primary" onclick="simulateTelemetry('tick')">
+                            Poll Sensors Now
+                        </button>
+                    </div>
+                </div>
+
+                <div class="stats">
+                    <div class="stat-card">
+                        <div class="stat-top">
+                            <span class="stat-label">Tracked Vehicles</span>
+                        </div>
+                        <h2 id="telTrackedCount">0</h2>
+                        <div class="stat-sub">ACTIVE IOT UNITS</div>
+                    </div>
+                    <div class="stat-card accent-navy">
+                        <div class="stat-top">
+                            <span class="stat-label">Avg Cargo Bay Temp</span>
+                        </div>
+                        <h2 id="telAvgCargoTemp">0 °C</h2>
+                        <div class="stat-sub">THERMAL SENSOR FEED</div>
+                    </div>
+                    <div class="stat-card accent-signal">
+                        <div class="stat-top">
+                            <span class="stat-label">Weather &amp; Sensor Alerts</span>
+                        </div>
+                        <h2 id="telWeatherAlerts">0</h2>
+                        <div class="stat-sub">CONDITIONS TO WATCH</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-top">
+                            <span class="stat-label">Avg Equipment Health</span>
+                        </div>
+                        <h2 id="telAvgHealth">0%</h2>
+                        <div id="telAvgSpeedSub" class="stat-sub">AVG SPEED 0 KM/H</div>
+                    </div>
+                </div>
+
+                <div id="telemetryGrid" class="telemetry-grid" style="margin-bottom:22px;"></div>
+
+                <div class="section-card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Log Manual Sensor / Weather Checkpoint</h3>
+                            <p class="card-subtitle">Override weather or equipment readings for a tracked shipment to test threshold alerts</p>
+                        </div>
+                    </div>
+                    <form id="telemetryUpdateForm" class="grid-form" onsubmit="submitTelemetryUpdate(event)">
+                        <div class="field-group">
+                            <label for="telSelectId">Select Tracked Shipment</label>
+                            <select id="telSelectId" required></select>
+                        </div>
+
+                        <div class="field-group">
+                            <label for="telCheckpoint">Current Checkpoint</label>
+                            <input type="text" id="telCheckpoint" placeholder="Igatpuri Ghat Section" required>
+                        </div>
+
+                        <div class="field-group">
+                            <label for="telWeather">Weather Condition</label>
+                            <select id="telWeather" required>
+                                <option value="Clear">Clear</option>
+                                <option value="Light Rain">Light Rain</option>
+                                <option value="Heavy Monsoon">Heavy Monsoon</option>
+                                <option value="Fog / Low Visibility">Fog / Low Visibility</option>
+                                <option value="Gusty Winds">Gusty Winds</option>
+                                <option value="Heatwave">Heatwave</option>
+                            </select>
+                        </div>
+
+                        <div class="field-group">
+                            <label for="telAmbientTemp">Ambient Temp (°C)</label>
+                            <input type="number" id="telAmbientTemp" step="0.1" value="29.0" required>
+                        </div>
+
+                        <div class="field-group">
+                            <label for="telCargoTemp">Cargo Bay Temp (°C)</label>
+                            <input type="number" id="telCargoTemp" step="0.1" value="4.2" required>
+                        </div>
+
+                        <div class="field-group">
+                            <label for="telEngineTemp">Engine Temp (°C)</label>
+                            <input type="number" id="telEngineTemp" step="0.1" value="85.0" required>
+                        </div>
+
+                        <div class="field-group">
+                            <label for="telTirePsi">Tire Pressure (PSI)</label>
+                            <input type="number" id="telTirePsi" min="40" max="140" value="105" required>
+                        </div>
+
+                        <div class="field-group">
+                            <label for="telEquipHealth">Equipment Health (%)</label>
+                            <input type="number" id="telEquipHealth" min="10" max="100" value="95" required>
+                        </div>
+
+                        <div class="full-span">
+                            <button type="submit" class="btn btn-primary">Update Telemetry Snapshot</button>
+                        </div>
+                    </form>
+                </div>
+            </section>
+
+            <!-- ================= INSIGHTS ================= -->
+            <section id="insights" class="page-section hidden">
+                <div class="page-hero">
+                    <div>
+                        <h1>Business Insights</h1>
+                        <p>Live operational metrics, consolidated tonnage, and shipment status distribution.</p>
+                    </div>
+                </div>
+
+                <div class="stats">
+                    <div class="stat-card">
+                        <div class="stat-top">
+                            <span class="stat-label">Total Shipments</span>
+                        </div>
+                        <h2 id="insightTotalShipments">0</h2>
+                        <div class="stat-sub">ALL-TIME RECORDS</div>
+                    </div>
+                    <div class="stat-card accent-navy">
+                        <div class="stat-top">
+                            <span class="stat-label">Posted Cargo Weight</span>
+                        </div>
+                        <h2 id="insightCargoWeight">0 t</h2>
+                        <div class="stat-sub">TONNAGE IN LOADLOOP</div>
+                    </div>
+                    <div class="stat-card accent-signal">
+                        <div class="stat-top">
+                            <span class="stat-label">Quotation Requests</span>
+                        </div>
+                        <h2 id="insightQuotations">0</h2>
+                        <div class="stat-sub">PARTNER ENGAGEMENTS</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-top">
+                            <span class="stat-label">Total Freight Spend</span>
+                        </div>
+                        <h2 id="insightTotalFreight">₹0</h2>
+                        <div id="insightAvgRateSub" class="stat-sub">AVG ₹0 / KM</div>
+                    </div>
+                </div>
+
+                <div class="section-card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Shipments by Status</h3>
+                            <p class="card-subtitle">Proportional breakdown across your active &amp; completed corridors</p>
+                        </div>
+                    </div>
+                    <div id="insightsBreakdown"></div>
+                </div>
             </section>
 
         </div>
@@ -528,360 +1061,58 @@
 
 </div>
 
-
-<script>
-    function showPage(page, button) {
-
-        const pages = [
-            "dashboard",
-            "connect",
-            "loadloop",
-            "coordinate",
-            "routerescue",
-            "insights"
-        ];
-
-        pages.forEach(function(name) {
-            document.getElementById(name).classList.add("hidden");
-        });
-
-        document.getElementById(page).classList.remove("hidden");
-
-        document.querySelectorAll(".nav-btn").forEach(function(btn) {
-            btn.classList.remove("active");
-        });
-
-        button.classList.add("active");
-
-        const titles = {
-            dashboard: "Dashboard Overview",
-            connect: "Service Provider Hub",
-            loadloop: "Shared Logistics Capacity",
-            coordinate: "Shipment Coordination",
-            routerescue: "Disruption Management",
-            insights: "Business Insights"
-        };
-
-       
-     document.getElementById("page-title").textContent = titles[page];
-    }
-
-const providers = [
-    {
-        name: "Western Transport Services",
-        category: "Transporter",
-        location: "Nashik",
-        service: "Road transportation",
-        price: "₹18,000"
-    },
-    {
-        name: "Maharashtra Freight Co.",
-        category: "Transporter",
-        location: "Mumbai",
-        service: "Container transportation",
-        price: "₹22,000"
-    },
-    {
-        name: "SafeStore Warehousing",
-        category: "Warehouse",
-        location: "Bhiwandi",
-        service: "Storage and inventory",
-        price: "Request quote"
-    },
-    {
-        name: "Global Freight Solutions",
-        category: "Freight Forwarder",
-        location: "Mumbai",
-        service: "Domestic and international freight",
-        price: "Request quote"
-    },
-    {
-        name: "Swift Customs Services",
-        category: "Customs Broker",
-        location: "JNPA",
-        service: "Customs documentation support",
-        price: "Request quote"
-    },
-    {
-        name: "LocalMove Logistics",
-        category: "Transporter",
-        location: "Thane",
-        service: "Small cargo transportation",
-        price: "Request quote"
-    }
-];
-
-function displayProviders(list) {
-
-    const container = document.getElementById("providerList");
-
-    container.innerHTML = "";
-
-    if (list.length === 0) {
-        container.innerHTML = "<p>No providers found.</p>";
-        return;
-    }
-
-    list.forEach(function(provider, index) {
-
-        container.innerHTML += `
-            <div style="padding:18px 0; border-bottom:1px solid #edf0f4;">
-
-                <h3>${provider.name}</h3>
-
-                <p style="color:#718096; margin:8px 0;">
-                    ${provider.category} | ${provider.location}
-                </p>
-
-                <p>${provider.service}</p>
-
-                <p style="margin:10px 0;">
-                    <strong>Indicative quote:</strong> ${provider.price}
-                </p>
-
-                <button
-                    onclick="requestQuote(${index})"
-                    style="background:#087e80; color:white; border:0; padding:10px 16px; border-radius:6px; cursor:pointer;"
-                >
-                    Request Quotation
-                </button>
-
+<!-- Shared Cost Breakdown Modal -->
+<div id="shareModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="shareModalTitle" onclick="handleModalBackdropClick(event)">
+    <div class="modal-card">
+        <div class="modal-head">
+            <div>
+                <div class="eyebrow-pill" style="margin-bottom:8px; color:var(--accent-teal); background:var(--accent-teal-soft); border-color:rgba(10,143,135,0.25);">
+                    LOADLOOP COST ENGINE
+                </div>
+                <h3 id="shareModalTitle">Shared Transport Estimate</h3>
             </div>
-        `;
-    });
-}
+            <button type="button" class="btn btn-ghost btn-sm" aria-label="Close modal" onclick="closeShareModal()">✕</button>
+        </div>
 
-function filterProviders() {
+        <p id="shareModalSubtitle" class="card-subtitle"></p>
 
-    const search = document.getElementById("providerSearch")
-        .value.toLowerCase();
-
-    const category = document.getElementById("providerCategory").value;
-
-    const filtered = providers.filter(function(provider) {
-
-        const matchesSearch =
-            provider.name.toLowerCase().includes(search) ||
-            provider.location.toLowerCase().includes(search) ||
-            provider.service.toLowerCase().includes(search);
-
-        const matchesCategory =
-            category === "all" || provider.category === category;
-
-        return matchesSearch && matchesCategory;
-    });
-
-    displayProviders(filtered);
-}
-
-function requestQuote(index) {
-
-    const provider = providers[index];
-
-    alert(
-        "Quotation request created!\n\n" +
-        "Provider: " + provider.name +
-        "\nService: " + provider.service +
-        "\n\nDemo request only. No actual provider has been contacted."
-    );
-}
-
-displayProviders(providers);
-
-// LOADLOOP: Store posted cargo
-let cargoRequests = [];
-
-function addCargo(event) {
-
-    event.preventDefault();
-
-    const business = document.getElementById("cargoBusiness").value;
-    const pickup = document.getElementById("cargoPickup").value;
-    const destination = document.getElementById("cargoDestination").value;
-    const weight = Number(document.getElementById("cargoWeight").value);
-    const date = document.getElementById("cargoDate").value;
-    const type = document.getElementById("cargoType").value;
-    const handling = document.getElementById("cargoHandling").value;
-
-    if (weight <= 0) {
-        alert("Please enter a valid cargo weight.");
-        return;
-    }
-
-    const cargo = {
-        id: Date.now(),
-        business: business,
-        pickup: pickup.trim(),
-        destination: destination.trim(),
-        weight: weight,
-        date: date,
-        type: type,
-        handling: handling
-    };
-
-    cargoRequests.push(cargo);
-
-    displayCargo();
-
-    document.getElementById("cargoForm").reset();
-
-    alert("Cargo posted successfully!");
-}
-
-
-function displayCargo() {
-
-    const container = document.getElementById("cargoList");
-
-    container.innerHTML = "";
-
-    if (cargoRequests.length === 0) {
-        container.innerHTML = "<p>No shipments posted yet.</p>";
-        return;
-    }
-
-    cargoRequests.forEach(function(cargo) {
-
-        container.innerHTML += `
-            <div style="padding:18px 0; border-bottom:1px solid #edf0f4;">
-
-                <h3>${cargo.business}</h3>
-
-                <p style="margin:8px 0;">
-                    ${cargo.pickup} → ${cargo.destination}
-                </p>
-
-                <p>Weight: ${cargo.weight} tonnes</p>
-
-                <p>Shipment Date: ${cargo.date}</p>
-
-                <p>Cargo Type: ${cargo.type}</p>
-
-                <p>Handling: ${cargo.handling}</p>
-
-                <p style="color:#087e80; margin-top:8px;">
-                    Status: Available for Matching
-                </p>
-
+        <div class="modal-metrics">
+            <div class="modal-metric">
+                <span>Individual Quote</span>
+                <strong id="modalIndividualQuote" class="mono">₹0</strong>
             </div>
-        `;
-    });
-}
+            <div class="modal-metric highlight">
+                <span>Your Shared Cost</span>
+                <strong id="modalSharedCost" class="mono">₹0</strong>
+            </div>
+            <div class="modal-metric">
+                <span>Estimated Savings</span>
+                <strong id="modalSavings" class="mono" style="color:var(--accent-green);">₹0</strong>
+            </div>
+            <div class="modal-metric">
+                <span>Truck Utilization</span>
+                <strong id="modalUtilization" class="mono">0 / 0 t</strong>
+            </div>
+        </div>
 
-const transportOptions = [
-    {
-        name: "Western Transport Services",
-        pickup: "Nashik",
-        destination: "JNPA",
-        capacity: 4,
-        handling: "Refrigerated",
-        quote: 18000
-    },
-    {
-        name: "Maharashtra Freight Co.",
-        pickup: "Nashik",
-        destination: "JNPA",
-        capacity: 8,
-        handling: "Standard",
-        quote: 22000
-    },
-    {
-        name: "LocalMove Logistics",
-        pickup: "Mumbai",
-        destination: "JNPA",
-        capacity: 5,
-        handling: "Standard",
-        quote: 12000
-    }
-];
+        <div class="capacity-meter">
+            <div class="capacity-meter-labels">
+                <span id="modalCoShippers">0 co-shippers matched</span>
+                <span id="modalUtilPct">0% full</span>
+            </div>
+            <div class="capacity-track">
+                <div id="modalUtilBar" class="capacity-fill" style="width:0%;"></div>
+            </div>
+        </div>
 
-function findCargoMatches() {
+        <div class="item-actions" style="justify-content:flex-end; margin-top:20px;">
+            <button type="button" class="btn btn-primary" onclick="closeShareModal()">Done</button>
+        </div>
+    </div>
+</div>
 
-    const results = document.getElementById("matchResults");
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-    if (cargoRequests.length === 0) {
-        results.innerHTML = "<p>Please post a shipment first.</p>";
-        return;
-    }
-
-    results.innerHTML = "";
-
-    cargoRequests.forEach(function(cargo) {
-
-        const matches = transportOptions.filter(function(vehicle) {
-
-            return (
-                vehicle.pickup.toLowerCase() === cargo.pickup.toLowerCase() &&
-                vehicle.destination.toLowerCase() === cargo.destination.toLowerCase() &&
-                vehicle.handling === cargo.handling &&
-                vehicle.capacity >= cargo.weight
-            );
-
-        });
-
-        const heading = document.createElement("h3");
-        heading.textContent = "Matches for " + cargo.business;
-        heading.style.marginBottom = "12px";
-        results.appendChild(heading);
-
-        if (matches.length === 0) {
-            const message = document.createElement("p");
-            message.textContent = "No compatible transporters found for this shipment.";
-            results.appendChild(message);
-            return;
-        }
-
-        matches.forEach(function(vehicle) {
-
-            const card = document.createElement("div");
-
-            card.style.padding = "16px";
-            card.style.marginBottom = "12px";
-            card.style.border = "1px solid #dce3eb";
-            card.style.borderRadius = "8px";
-
-            card.innerHTML = `
-                <h3>${vehicle.name}</h3>
-                <p>Route: ${vehicle.pickup} → ${vehicle.destination}</p>
-                <p>Vehicle Capacity: ${vehicle.capacity} tonnes</p>
-                <p>Your Cargo: ${cargo.weight} tonnes</p>
-                <p>Handling: ${vehicle.handling}</p>
-                <p>Indicative Transport Quote: ₹${vehicle.quote.toLocaleString("en-IN")}</p>
-                <button style="background:#087e80;color:white;padding:10px 15px;border:0;border-radius:6px;margin-top:10px;cursor:pointer;"
-                    onclick="calculateCargoShare(${cargo.id}, '${vehicle.name}', ${vehicle.quote})">
-                    Calculate Shared Cost
-                </button>
-            `;
-
-            results.appendChild(card);
-        });
-
-    });
-}
-
-
-function calculateCargoShare(cargoId, vehicleName, quote) {
-
-    const cargo = cargoRequests.find(function(item) {
-        return item.id === cargoId;
-    });
-
-    if (!cargo) return;
-
-    const share = quote;
-
-    alert(
-        "Transport Cost Estimate\n\n" +
-        "Business: " + cargo.business +
-        "\nTransporter: " + vehicleName +
-        "\nEstimated cost for your shipment: ₹" +
-        share.toLocaleString("en-IN") +
-        "\n\nThis is an individual estimate. Shared cost calculation will be added next."
-    );
-}
-
-
-</script>
-
+<script src="/static/app.js"></script>
 </body>
 </html>
