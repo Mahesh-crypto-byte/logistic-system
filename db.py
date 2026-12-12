@@ -11,13 +11,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
-from connect_seed import (
-    ELECTRICAL_SOURCE_NOTE,
-    IMPORTED_ELECTRICAL_BUSINESSES,
-    IMPORTED_TRANSPORTERS,
-    TRANSPORTER_SOURCE_NOTE,
-)
-
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_DB_PATH = BASE_DIR / "relay360.db"
 
@@ -97,16 +90,6 @@ CREATE TABLE IF NOT EXISTS providers (
     location TEXT NOT NULL,
     service TEXT NOT NULL,
     price TEXT NOT NULL,
-    business_subtype TEXT NOT NULL DEFAULT '',
-    listed_rate_numeric REAL,
-    rate_unit TEXT NOT NULL DEFAULT '',
-    external_rating REAL,
-    rating_source TEXT NOT NULL DEFAULT '',
-    source_name TEXT NOT NULL DEFAULT '',
-    source_notes TEXT NOT NULL DEFAULT '',
-    verification_status TEXT NOT NULL DEFAULT 'Unverified',
-    verification_notes TEXT NOT NULL DEFAULT '',
-    trust_indicator TEXT NOT NULL DEFAULT '',
     created_by INTEGER,
     created_at TEXT NOT NULL,
     FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
@@ -145,75 +128,9 @@ CREATE TABLE IF NOT EXISTS quotation_requests (
     service TEXT NOT NULL,
     notes TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'Pending',
-    pickup TEXT NOT NULL DEFAULT '',
-    destination TEXT NOT NULL DEFAULT '',
-    quoted_amount INTEGER,
-    rate_details TEXT NOT NULL DEFAULT '',
-    estimated_transit_days INTEGER,
-    terms TEXT NOT NULL DEFAULT '',
-    shipment_id INTEGER,
-    cargo_id INTEGER,
     created_at TEXT NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
     FOREIGN KEY (provider_id) REFERENCES providers (id) ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS connect_connections (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    provider_id INTEGER NOT NULL,
-    provider_name TEXT NOT NULL,
-    connection_type TEXT NOT NULL DEFAULT 'Partner Inquiry',
-    message TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'Pending',
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
-    FOREIGN KEY (provider_id) REFERENCES providers (id) ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS connect_documents (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    provider_id INTEGER,
-    shipment_id INTEGER,
-    doc_type TEXT NOT NULL,
-    title TEXT NOT NULL,
-    reference_no TEXT NOT NULL DEFAULT '',
-    file_name TEXT NOT NULL DEFAULT '',
-    mime_type TEXT NOT NULL DEFAULT '',
-    file_size INTEGER NOT NULL DEFAULT 0,
-    content_base64 TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'Uploaded',
-    notes TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
-    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
-    FOREIGN KEY (provider_id) REFERENCES providers (id) ON DELETE SET NULL,
-    FOREIGN KEY (shipment_id) REFERENCES shipments (id) ON DELETE SET NULL
-);
-
-CREATE TABLE IF NOT EXISTS provider_reviews (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    provider_id INTEGER NOT NULL,
-    user_id INTEGER NOT NULL,
-    rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
-    comment TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
-    FOREIGN KEY (provider_id) REFERENCES providers (id) ON DELETE CASCADE,
-    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS shipment_tracking_events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    shipment_id INTEGER NOT NULL,
-    user_id INTEGER NOT NULL,
-    location TEXT NOT NULL,
-    milestone TEXT NOT NULL,
-    notes TEXT NOT NULL DEFAULT '',
-    tracking_mode TEXT NOT NULL DEFAULT 'Manual / Demo Checkpoint',
-    created_at TEXT NOT NULL,
-    FOREIGN KEY (shipment_id) REFERENCES shipments (id) ON DELETE CASCADE,
-    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS shipments (
@@ -288,34 +205,6 @@ CREATE TABLE IF NOT EXISTS shipment_telemetry (
     FOREIGN KEY (shipment_id) REFERENCES shipments (id) ON DELETE CASCADE,
     FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 );
-
-CREATE TABLE IF NOT EXISTS route_plans (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    origin TEXT NOT NULL,
-    destination TEXT NOT NULL,
-    vehicle_type TEXT NOT NULL,
-    cargo_weight_tonnes REAL NOT NULL,
-    goods_type TEXT NOT NULL,
-    priority_mode TEXT NOT NULL,
-    scenario TEXT NOT NULL DEFAULT 'auto',
-    recommended_route_name TEXT NOT NULL,
-    recommended_route_code TEXT NOT NULL,
-    distance_km REAL NOT NULL,
-    estimated_time_min INTEGER NOT NULL,
-    fuel_liters REAL NOT NULL,
-    fuel_cost INTEGER NOT NULL,
-    toll_charges INTEGER NOT NULL,
-    total_cost INTEGER NOT NULL,
-    estimated_savings INTEGER NOT NULL,
-    time_savings_min INTEGER NOT NULL,
-    risk_score INTEGER NOT NULL,
-    weather_summary TEXT NOT NULL,
-    traffic_summary TEXT NOT NULL,
-    plan_json TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
-);
 """
 
 
@@ -327,9 +216,7 @@ def init_db(db_path: Optional[Path] = None) -> None:
             conn.executescript(SCHEMA_SQL)
             _migrate_schema(conn)
             _seed_initial_data(conn)
-            _seed_imported_connect_directory(conn)
             ensure_telemetry_for_shipments(conn)
-            ensure_tracking_for_shipments(conn)
     finally:
         conn.close()
 
@@ -451,154 +338,6 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
             WHERE route = ? AND distance_km = 0
             """,
             (goods_type, medium, dist, rate, total, route),
-        )
-
-    provider_cols = {
-        row["name"] for row in conn.execute("PRAGMA table_info(providers)").fetchall()
-    }
-    provider_migrations = [
-        ("business_subtype", "TEXT NOT NULL DEFAULT ''"),
-        ("listed_rate_numeric", "REAL"),
-        ("rate_unit", "TEXT NOT NULL DEFAULT ''"),
-        ("external_rating", "REAL"),
-        ("rating_source", "TEXT NOT NULL DEFAULT ''"),
-        ("source_name", "TEXT NOT NULL DEFAULT ''"),
-        ("source_notes", "TEXT NOT NULL DEFAULT ''"),
-        ("verification_status", "TEXT NOT NULL DEFAULT 'Unverified'"),
-        ("verification_notes", "TEXT NOT NULL DEFAULT ''"),
-        ("trust_indicator", "TEXT NOT NULL DEFAULT ''"),
-    ]
-    for col_name, col_def in provider_migrations:
-        if col_name not in provider_cols:
-            conn.execute(f"ALTER TABLE providers ADD COLUMN {col_name} {col_def};")
-
-    quote_cols = {
-        row["name"] for row in conn.execute("PRAGMA table_info(quotation_requests)").fetchall()
-    }
-    quote_migrations = [
-        ("pickup", "TEXT NOT NULL DEFAULT ''"),
-        ("destination", "TEXT NOT NULL DEFAULT ''"),
-        ("quoted_amount", "INTEGER"),
-        ("rate_details", "TEXT NOT NULL DEFAULT ''"),
-        ("estimated_transit_days", "INTEGER"),
-        ("terms", "TEXT NOT NULL DEFAULT ''"),
-        ("shipment_id", "INTEGER"),
-        ("cargo_id", "INTEGER"),
-    ]
-    for col_name, col_def in quote_migrations:
-        if col_name not in quote_cols:
-            conn.execute(f"ALTER TABLE quotation_requests ADD COLUMN {col_name} {col_def};")
-
-
-def ensure_tracking_for_shipments(conn: sqlite3.Connection) -> None:
-    """Create an initial manual/demo tracking checkpoint for shipments lacking tracking events."""
-    now = utc_now_iso()
-    missing = conn.execute(
-        """
-        SELECT s.id, s.user_id, s.route, s.status
-        FROM shipments s
-        LEFT JOIN shipment_tracking_events e ON e.shipment_id = s.id
-        WHERE e.id IS NULL
-        """
-    ).fetchall()
-    for row in missing:
-        origin = row["route"].split("→")[0].strip() if "→" in row["route"] else row["route"]
-        milestone = "Delivered" if row["status"] == "Delivered" else (
-            "In Transit" if row["status"] == "In Transit" else "Booked"
-        )
-        conn.execute(
-            """
-            INSERT INTO shipment_tracking_events (
-                shipment_id, user_id, location, milestone, notes, tracking_mode, created_at
-            )
-            VALUES (?, ?, ?, ?, ?, 'Manual / Demo Checkpoint', ?)
-            """,
-            (
-                row["id"],
-                row["user_id"],
-                origin,
-                milestone,
-                "Initial shipment checkpoint (manual/demo tracking; live GPS not connected).",
-                now,
-            ),
-        )
-
-
-def _seed_imported_connect_directory(conn: sqlite3.Connection) -> None:
-    """Idempotently import all 62 transporters and 30 electrical businesses from PDFs."""
-    now = utc_now_iso()
-    existing = {
-        (row["name"].strip().lower(), row["category"].strip().lower())
-        for row in conn.execute("SELECT name, category FROM providers").fetchall()
-    }
-
-    to_insert: list[tuple[Any, ...]] = []
-    for item in IMPORTED_TRANSPORTERS:
-        key = (item["name"].strip().lower(), "transporter")
-        if key in existing:
-            continue
-        rating = item["external_rating"]
-        to_insert.append(
-            (
-                item["name"],
-                "Transporter",
-                item["location"],
-                item["service"],
-                item["price"],
-                "Road Freight Transporter",
-                item["listed_rate_numeric"],
-                item["rate_unit"],
-                rating,
-                "IndiaMART buyer rating" if rating is not None else "",
-                "IndiaMART listings (Dec 2026)",
-                TRANSPORTER_SOURCE_NOTE,
-                "Unverified",
-                "Reliability not verified; check GST number and reviews.",
-                item["trust_indicator"],
-                None,
-                now,
-            )
-        )
-
-    for item in IMPORTED_ELECTRICAL_BUSINESSES:
-        key = (item["name"].strip().lower(), "electrical business")
-        if key in existing:
-            continue
-        to_insert.append(
-            (
-                item["name"],
-                "Electrical Business",
-                item["location"],
-                item["service"],
-                "Not listed",
-                item["business_subtype"],
-                None,
-                "",
-                None,
-                "",
-                item["source_name"],
-                ELECTRICAL_SOURCE_NOTE,
-                "Unverified",
-                "Compiled from public B2B directories; verify before use.",
-                "",
-                None,
-                now,
-            )
-        )
-
-    if to_insert:
-        conn.executemany(
-            """
-            INSERT INTO providers (
-                name, category, location, service, price,
-                business_subtype, listed_rate_numeric, rate_unit,
-                external_rating, rating_source, source_name, source_notes,
-                verification_status, verification_notes, trust_indicator,
-                created_by, created_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            to_insert,
         )
 
 
