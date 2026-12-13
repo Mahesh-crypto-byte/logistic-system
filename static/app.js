@@ -3,6 +3,7 @@
 const PAGE_META = {
     dashboard: { title: "Dashboard Overview", eyebrow: "Operations Deck" },
     routeplanner: { title: "Smart Route Planner", eyebrow: "Route Optimization & Live Map" },
+    ratecompare: { title: "Smart Freight Rates Comparison", eyebrow: "Published & Uploaded USD Tariffs" },
     coco: { title: "CO&CO Collaboration Hub", eyebrow: "Connect & Coordinate" },
     loadloop: { title: "LOOP LOAD Chaining", eyebrow: "Return-Load Loops" },
     routerescue: { title: "Disruption Management", eyebrow: "ROUTERESCUE Triage" },
@@ -64,6 +65,7 @@ function getInitials(name) {
 function statusBadgeClass(status) {
     switch (status) {
         case "Delivered":
+        case "Live":
         case "Handed Over":
         case "Completed":
         case "Approved":
@@ -91,6 +93,7 @@ function statusBadgeClass(status) {
         case "Out for Delivery":
             return "badge-teal";
         case "Processing":
+        case "Estimated":
         case "Pending":
         case "Pending Review":
         case "Submitted":
@@ -363,6 +366,7 @@ function showPage(page, button) {
     const pages = [
         "dashboard",
         "routeplanner",
+        "ratecompare",
         "coco",
         "loadloop",
         "routerescue",
@@ -401,6 +405,7 @@ function showPage(page, button) {
 
     if (page === "dashboard") loadDashboard();
     if (page === "routeplanner") initRoutePlanner();
+    if (page === "ratecompare") loadFreightComparison();
     if (page === "coco") initConnectHub();
     if (page === "loadloop") loadLoopWorkspace();
     if (page === "routerescue") loadDisruptions();
@@ -3799,7 +3804,7 @@ async function loadDisruptions() {
     }
 }
 
-function renderDisruptionAnalytics(analytics, criticalUnread) {
+function renderDisruptionAnalytics(analytics, criticalUnread = 0) {
     const setTxt = (id, val) => {
         const el = document.getElementById(id);
         if (el) el.textContent = val;
@@ -3830,7 +3835,7 @@ function renderDisruptionAnalytics(analytics, criticalUnread) {
                 <div>
                     <strong>CRITICAL DISRUPTION ACTIVE (${escapeHtml(critIncident.incident_code || "#" + critIncident.id)}):</strong>
                     ${escapeHtml(critIncident.route)} at <strong>${escapeHtml(critIncident.location_point || "Corridor")}</strong> — ${escapeHtml(critIncident.issue)}
-                    ${critUnread > 0 ? `<span class="badge badge-danger" style="margin-left:8px;">${critUnread} Unread Alert(s)</span>` : ""}
+                    ${criticalUnread > 0 ? `<span class="badge badge-danger" style="margin-left:8px;">${criticalUnread} Unread Alert(s)</span>` : ""}
                 </div>
                 <button type="button" class="btn btn-signal btn-sm" onclick="focusDisruptionOnMap(${critIncident.id})">Focus Corridor &amp; Assign Rescue</button>
             `;
@@ -6338,6 +6343,18 @@ const SITE_I18N = {
         "Overview": "अवलोकन",
         "1 · Plan & Dispatch": "1 · योजना और प्रेषण",
         "ROUTE PLANNER": "रूट प्लानर",
+        "RATE COMPARE": "दर तुलना",
+        "Smart Freight Rates Comparison (USD)": "स्मार्ट माल भाड़ा दर तुलना (USD)",
+        "Published & Uploaded USD Tariffs": "प्रकाशित और अपलोड किए गए USD टैरिफ",
+        "Compare Freight Rates": "माल भाड़ा दरों की तुलना करें",
+        "Download PDF": "PDF डाउनलोड करें",
+        "+ Upload Rate Sheet": "+ दर पत्रक अपलोड करें",
+        "Get Quote": "कोट प्राप्त करें",
+        "Request Quote": "कोट अनुरोध",
+        "Estimated": "अनुमानित",
+        "Live": "लाइव",
+        "Cheapest": "सबसे सस्ता",
+        "Fastest": "सबसे तेज़",
         "CO&CO": "CO&CO हब",
         "LOOP LOAD": "लूप लोड",
         "2 · Monitor & Rescue": "2 · निगरानी और बचाव",
@@ -6544,6 +6561,18 @@ const SITE_I18N = {
         "Overview": "आढावा",
         "1 · Plan & Dispatch": "1 · नियोजन आणि रवानगी",
         "ROUTE PLANNER": "मार्ग नियोजक",
+        "RATE COMPARE": "दर तुलना",
+        "Smart Freight Rates Comparison (USD)": "स्मार्ट वाहतूक दर तुलना (USD)",
+        "Published & Uploaded USD Tariffs": "प्रकाशित व अपलोड केलेले USD दर",
+        "Compare Freight Rates": "वाहतूक दरांची तुलना करा",
+        "Download PDF": "PDF डाउनलोड करा",
+        "+ Upload Rate Sheet": "+ दर पत्रक अपलोड करा",
+        "Get Quote": "दरपत्रक मिळवा",
+        "Request Quote": "दरपत्रक मागा",
+        "Estimated": "अंदाजित",
+        "Live": "लाइव्ह",
+        "Cheapest": "सर्वात स्वस्त",
+        "Fastest": "सर्वात जलद",
         "CO&CO": "CO&CO हब",
         "LOOP LOAD": "लूप लोड",
         "2 · Monitor & Rescue": "2 · देखरेख आणि मदत",
@@ -6811,4 +6840,238 @@ function initSiteLocalization() {
         siteDomObserver.observe(document.body, { childList: true, subtree: true });
     }
     applySiteLanguage(siteLang);
+}
+
+/* ---------- Smart Freight Rates Comparison (USD) ---------- */
+
+let fcRatesCache = [];
+let fcLastQuery = {};
+
+function toggleRateSheetUploadCard() {
+    const card = document.getElementById("fcUploadCard");
+    if (card) card.classList.toggle("hidden");
+}
+
+function fillSampleRateSheet() {
+    const csvArea = document.getElementById("fcUploadCsv");
+    if (!csvArea) return;
+    csvArea.value = [
+        "provider_name,mode,origin_country,origin_city,dest_country,dest_city,container_size,unit,rate_min_usd,rate_max_usd,rate_type,fuel_charge_usd,port_charge_usd,handling_charge_usd,customs_charge_usd,insurance_usd,tax_usd,transit_days,validity_note",
+        "Maersk Spot Direct API,Sea,India,Mumbai,USA,New York,20ft,20ft,2450,2450,Live,180,220,95,110,45,60,26,2026-12-31",
+        "Emirates SkyCargo Partner,Air,India,Mumbai,UAE,Dubai,per kg,per kg,1.35,1.55,Live,40,35,55,65,25,30,2,2026-12-31",
+    ].join("\n");
+}
+
+function loadRateSheetFile(input) {
+    if (!input.files || !input.files[0]) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+        const csvArea = document.getElementById("fcUploadCsv");
+        if (csvArea) csvArea.value = String(reader.result || "");
+    };
+    reader.readAsText(input.files[0]);
+}
+
+async function uploadFreightRateSheet(event) {
+    event.preventDefault();
+    const csv_text = (document.getElementById("fcUploadCsv")?.value || "").trim();
+    if (!csv_text) {
+        showToast("Please paste or select a CSV rate sheet first.", true);
+        return;
+    }
+    try {
+        const res = await apiRequest("/api/freight-compare/rate-sheets", {
+            method: "POST",
+            body: { csv_text },
+        });
+        showToast(`Imported ${res.inserted_count} rate sheet entry/entries!`);
+        toggleRateSheetUploadCard();
+        await loadFreightComparison();
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+function applyComparePreset(oc, oci, op, dc, dci, dp, mode) {
+    document.getElementById("fcOrigCountry").value = oc;
+    document.getElementById("fcOrigCity").value = oci;
+    document.getElementById("fcOrigPort").value = op;
+    document.getElementById("fcDestCountry").value = dc;
+    document.getElementById("fcDestCity").value = dci;
+    document.getElementById("fcDestPort").value = dp;
+    document.getElementById("fcMode").value = mode || "all";
+    loadFreightComparison();
+}
+
+function buildFreightCompareParams() {
+    return new URLSearchParams({
+        origin_country: (document.getElementById("fcOrigCountry")?.value || "").trim(),
+        origin_city: (document.getElementById("fcOrigCity")?.value || "").trim(),
+        origin_port: (document.getElementById("fcOrigPort")?.value || "").trim(),
+        dest_country: (document.getElementById("fcDestCountry")?.value || "").trim(),
+        dest_city: (document.getElementById("fcDestCity")?.value || "").trim(),
+        dest_port: (document.getElementById("fcDestPort")?.value || "").trim(),
+        mode: document.getElementById("fcMode")?.value || "all",
+        cargo_type: document.getElementById("fcCargoType")?.value || "General Cargo",
+        container_size: document.getElementById("fcContainerSize")?.value || "all",
+        weight_kg: document.getElementById("fcWeightKg")?.value || "500",
+        volume_cbm: document.getElementById("fcVolumeCbm")?.value || "5",
+        shipping_date: document.getElementById("fcShippingDate")?.value || "2026-12-20",
+        sort: document.getElementById("fcSort")?.value || "price_asc",
+        rate_filter: document.getElementById("fcRateFilter")?.value || "all",
+        include_carriers: document.getElementById("fcIncludeCarriers")?.checked ? "1" : "0",
+    });
+}
+
+async function loadFreightComparison(event) {
+    if (event) event.preventDefault();
+    const wrap = document.getElementById("fcComparisonTableWrap");
+    const warnBox = document.getElementById("fcWarningsBox");
+    const hiRow = document.getElementById("fcHighlightsRow");
+    if (!wrap) return;
+    wrap.innerHTML = '<div class="skeleton-line"></div>';
+
+    try {
+        const params = buildFreightCompareParams();
+        const data = await apiRequest("/api/freight-compare/rates?" + params.toString());
+        fcRatesCache = data.rates || [];
+        fcLastQuery = data.query || {};
+
+        const warnings = data.warnings || [];
+        warnBox.innerHTML = warnings
+            .map((w) => {
+                const isCrit = w.startsWith("DUBAI WARNING") || w.startsWith("INTERNATIONAL");
+                return `<div class="${isCrit ? "fc-warning-banner" : "fc-info-banner"}">${escapeHtml(w)}</div>`;
+            })
+            .join("");
+
+        const cheapest = fcRatesCache.find((r) => r.is_cheapest);
+        const fastest = fcRatesCache.find((r) => r.is_fastest);
+        const cards = [];
+        if (cheapest) {
+            cards.push(`
+                <div class="fc-highlight-card is-cheapest">
+                    <div class="provider-head">
+                        <span class="badge badge-green">Cheapest Option</span>
+                        <span class="badge ${statusBadgeClass(cheapest.rate_type)}">${escapeHtml(cheapest.rate_type)}</span>
+                    </div>
+                    <h4 style="margin:8px 0 4px;">${escapeHtml(cheapest.provider_name)}</h4>
+                    <div style="font-size:20px; font-weight:700;" class="mono">${escapeHtml(cheapest.total_display)}</div>
+                    <p class="provider-meta">${escapeHtml(cheapest.mode)} · ${escapeHtml(cheapest.unit)} · ${cheapest.transit_days ? escapeHtml(cheapest.transit_days) + " day(s)" : "Verify transit"} · Valid: ${escapeHtml(cheapest.validity_note)}</p>
+                </div>
+            `);
+        }
+        if (fastest) {
+            cards.push(`
+                <div class="fc-highlight-card is-fastest">
+                    <div class="provider-head">
+                        <span class="badge badge-teal">Fastest Option</span>
+                        <span class="badge ${statusBadgeClass(fastest.rate_type)}">${escapeHtml(fastest.rate_type)}</span>
+                    </div>
+                    <h4 style="margin:8px 0 4px;">${escapeHtml(fastest.provider_name)}</h4>
+                    <div style="font-size:20px; font-weight:700;" class="mono">${fastest.transit_days ? escapeHtml(fastest.transit_days) + " Day(s)" : "Verify"} <span style="font-size:13px; color:var(--text-muted);">(${escapeHtml(fastest.total_display)})</span></div>
+                    <p class="provider-meta">${escapeHtml(fastest.mode)} · ${escapeHtml(fastest.unit)} · Valid: ${escapeHtml(fastest.validity_note)}</p>
+                </div>
+            `);
+        }
+        hiRow.innerHTML = cards.join("");
+
+        const pricedCnt = fcRatesCache.filter((r) => r.total_min_usd !== null).length;
+        document.getElementById("fcSummaryLine").textContent =
+            `${fcRatesCache.length} entries (${pricedCnt} with published/uploaded rates, ${fcRatesCache.length - pricedCnt} Request Quote) · USD 1 = ₹${data.usd_inr_rate}`;
+
+        if (!fcRatesCache.length) {
+            wrap.innerHTML = renderEmptyState(
+                "No matching rates found",
+                "Try broadening Origin/Destination, switching Mode to All, or uploading a provider rate sheet."
+            );
+            return;
+        }
+
+        wrap.innerHTML = `
+            <div class="rp-table-wrap">
+                <table class="rp-table">
+                    <thead>
+                        <tr>
+                            <th>Provider &amp; Lane</th>
+                            <th>Rate Status</th>
+                            <th>Freight Rate (USD)</th>
+                            <th>Fuel / Port / Handling / Customs</th>
+                            <th>Insurance &amp; Taxes</th>
+                            <th>Total Cost (USD)</th>
+                            <th>Transit</th>
+                            <th>Validity</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${fcRatesCache
+                            .map((r, idx) => {
+                                const tags = [];
+                                if (r.is_cheapest) tags.push('<span class="badge badge-green">Cheapest</span>');
+                                if (r.is_fastest) tags.push('<span class="badge badge-teal">Fastest</span>');
+                                const rowCls = r.is_cheapest || r.is_fastest ? "is-best-row" : "";
+                                return `
+                                    <tr class="${rowCls}">
+                                        <td>
+                                            <strong>${escapeHtml(r.provider_name)}</strong> ${tags.join(" ")}<br>
+                                            <span style="font-size:11px; color:var(--text-muted);">${escapeHtml(r.mode)} · ${escapeHtml(r.lane_label)} · ${escapeHtml(r.container_size || r.unit)}</span>
+                                            ${r.confidence_note ? `<br><span style="font-size:11px; color:#b45309;">${escapeHtml(r.confidence_note)}</span>` : ""}
+                                        </td>
+                                        <td>
+                                            <span class="badge ${statusBadgeClass(r.rate_type)}">${escapeHtml(r.rate_type === "Quote Needed" ? "Request Quote" : r.rate_type)}</span><br>
+                                            <span style="font-size:10.5px; color:var(--text-muted);">${escapeHtml(r.source_type)}</span>
+                                        </td>
+                                        <td class="mono">
+                                            <strong>${escapeHtml(r.freight_display)}</strong>
+                                            ${r.scale_note ? `<br><span style="font-size:10.5px; color:var(--text-muted);">${escapeHtml(r.scale_note)}</span>` : ""}
+                                        </td>
+                                        <td style="font-size:11.5px;">${escapeHtml(r.fuel_port_handling_customs)}</td>
+                                        <td style="font-size:11.5px;">${escapeHtml(r.insurance_and_taxes)}</td>
+                                        <td class="mono"><strong>${escapeHtml(r.total_display)}</strong></td>
+                                        <td class="mono">${r.transit_days ? escapeHtml(r.transit_days) + "d" : "Confirm"}</td>
+                                        <td style="font-size:11.5px;">${escapeHtml(r.validity_note)}</td>
+                                        <td>
+                                            <button type="button" class="btn btn-primary btn-sm" onclick="requestCompareQuote(${idx})">Get Quote</button>
+                                        </td>
+                                    </tr>
+                                `;
+                            })
+                            .join("")}
+                    </tbody>
+                </table>
+            </div>
+        `;
+    } catch (err) {
+        wrap.innerHTML = renderEmptyState("Unable to load rate comparison", err.message);
+        showToast(err.message, true);
+    }
+}
+
+async function requestCompareQuote(idx) {
+    const r = fcRatesCache[idx];
+    if (!r) return;
+    try {
+        const res = await apiRequest("/api/freight-compare/quote", {
+            method: "POST",
+            body: {
+                provider_name: r.provider_name,
+                origin: fcLastQuery.origin || r.lane_label,
+                destination: fcLastQuery.destination || r.lane_label,
+                mode: r.mode,
+                cargo_type: fcLastQuery.cargo_type || "General Cargo",
+                container_size: r.container_size || r.unit,
+                shipping_date: fcLastQuery.shipping_date || "2026-12-20",
+                notes: `Requested via Rate Compare (${r.rate_label}; ${r.source_name})`,
+            },
+        });
+        showToast(`Quote #${res.quotation.id} requested from ${r.provider_name} — view in CO&CO Quotes!`);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+function downloadFreightComparisonPdf() {
+    const params = buildFreightCompareParams();
+    window.open("/api/freight-compare/export-pdf?" + params.toString(), "_blank", "noopener");
 }

@@ -121,10 +121,7 @@ select {
     flex-direction: column;
     justify-content: space-between;
     color: var(--text-on-dark);
-    background:
-        radial-gradient(circle at 18% 20%, rgba(10, 143, 135, 0.28), transparent 46%),
-        radial-gradient(circle at 82% 78%, rgba(255, 92, 40, 0.16), transparent 44%),
-        linear-gradient(155deg, #0b1622 0%, #0f2134 55%, #0c1a28 100%);
+    background: #101f2e;
     border-right: 1px solid var(--border-dark);
 }
 
@@ -132,9 +129,9 @@ select {
     position: absolute;
     inset: 0;
     background-image:
-        linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
-    background-size: 40px 40px;
+        linear-gradient(to right, rgba(255, 255, 255, 0.022) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.022) 1px, transparent 1px);
+    background-size: 44px 44px;
     pointer-events: none;
 }
 
@@ -150,10 +147,10 @@ select {
     width: 40px;
     height: 40px;
     border-radius: 10px;
-    background: linear-gradient(135deg, var(--accent-teal), #15b8ad);
+    background: var(--accent-teal);
     display: grid;
     place-items: center;
-    box-shadow: 0 8px 20px rgba(10, 143, 135, 0.35);
+    box-shadow: 0 2px 8px rgba(10, 143, 135, 0.28);
     flex-shrink: 0;
 }
 
@@ -182,8 +179,8 @@ select {
     gap: 8px;
     padding: 6px 12px;
     border-radius: 999px;
-    background: rgba(57, 214, 192, 0.12);
-    border: 1px solid rgba(57, 214, 192, 0.28);
+    background: rgba(57, 214, 192, 0.1);
+    border: 1px solid rgba(57, 214, 192, 0.24);
     color: var(--accent-mint);
     font-family: var(--font-mono);
     font-size: 11px;
@@ -197,14 +194,7 @@ select {
     height: 7px;
     border-radius: 50%;
     background: var(--accent-mint);
-    box-shadow: 0 0 0 0 rgba(57, 214, 192, 0.7);
-    animation: pulseRing 2.2s infinite;
-}
-
-@keyframes pulseRing {
-    0% { box-shadow: 0 0 0 0 rgba(57, 214, 192, 0.7); }
-    70% { box-shadow: 0 0 0 8px rgba(57, 214, 192, 0); }
-    100% { box-shadow: 0 0 0 0 rgba(57, 214, 192, 0); }
+    box-shadow: 0 0 0 2px rgba(57, 214, 192, 0.22);
 }
 
 .auth-hero-copy h1 {
@@ -353,8 +343,10 @@ select {
 
 .field-group input,
 .field-group select,
+.field-group textarea,
 .control-input,
-.control-select {
+.control-select,
+.rr-compact-select {
     width: 100%;
     padding: 11px 14px;
     border: 1px solid var(--border-hairline);
@@ -362,13 +354,21 @@ select {
     background: var(--bg-surface);
     font-size: 14px;
     color: var(--text-primary);
-    transition: border-color 0.18s ease, box-shadow 0.18s ease;
+    transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+.rr-compact-select {
+    width: auto;
+    padding: 7px 10px;
+    font-size: 12px;
 }
 
 .field-group input:focus,
 .field-group select:focus,
+.field-group textarea:focus,
 .control-input:focus,
-.control-select:focus {
+.control-select:focus,
+.rr-compact-select:focus {
     outline: none;
     border-color: var(--accent-teal);
     box-shadow: 0 0 0 3px rgba(10, 143, 135, 0.14);
@@ -452,24 +452,33 @@ select {
     font-weight: 600;
     cursor: pointer;
     border: 1px solid transparent;
-    transition: transform 0.16s var(--ease-out), background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    transition: transform 0.16s var(--ease-out), background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
     text-decoration: none;
     white-space: nowrap;
 }
 
-.btn:active {
-    transform: translateY(1px);
+.btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+}
+
+.btn:active:not(:disabled) {
+    transform: translateY(0);
+}
+
+.btn:disabled {
+    opacity: 0.58;
+    cursor: not-allowed;
 }
 
 .btn-primary {
     background: var(--accent-teal);
     color: #ffffff;
-    box-shadow: 0 2px 6px rgba(10, 143, 135, 0.25);
+    box-shadow: 0 2px 6px rgba(10, 143, 135, 0.18);
 }
 
-.btn-primary:hover {
+.btn-primary:hover:not(:disabled) {
     background: var(--accent-teal-hover);
-    box-shadow: 0 6px 14px rgba(10, 143, 135, 0.28);
+    box-shadow: 0 6px 14px rgba(10, 143, 135, 0.24);
 }
 
 .btn-signal {
@@ -619,8 +628,8 @@ select {
 }
 
 .nav-btn.active {
-    background: linear-gradient(90deg, rgba(10, 143, 135, 0.24), rgba(10, 143, 135, 0.08));
-    border-color: rgba(57, 214, 192, 0.3);
+    background: rgba(10, 143, 135, 0.18);
+    border-color: rgba(57, 214, 192, 0.34);
     color: #ffffff;
     font-weight: 600;
 }
@@ -845,10 +854,11 @@ select {
 /* ---------- Command Banner (Overview) ---------- */
 
 .command-banner {
-    background: linear-gradient(120deg, #0b1622 0%, #142a40 60%, #0a635e 100%);
+    background: #101f2e;
     color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: var(--radius-lg);
-    padding: 26px 28px;
+    padding: 24px 28px;
     margin-bottom: 24px;
     display: flex;
     justify-content: space-between;
@@ -856,20 +866,6 @@ select {
     gap: 24px;
     flex-wrap: wrap;
     box-shadow: var(--shadow-sm);
-    position: relative;
-    overflow: hidden;
-}
-
-.command-banner::after {
-    content: "";
-    position: absolute;
-    right: -40px;
-    top: -40px;
-    width: 220px;
-    height: 220px;
-    border-radius: 50%;
-    background: radial-gradient(circle, rgba(57, 214, 192, 0.22), transparent 65%);
-    pointer-events: none;
 }
 
 .command-banner-text h2 {
@@ -1115,13 +1111,14 @@ select {
     background: var(--bg-surface-subtle);
     text-align: left;
     cursor: pointer;
-    transition: all 0.2s var(--ease-out);
+    transition: transform 0.18s var(--ease-out), box-shadow 0.18s ease, border-color 0.18s ease, background-color 0.18s ease;
 }
 
 .module-tile:hover {
     background: var(--bg-surface);
     border-color: var(--accent-teal);
-    transform: translateX(3px);
+    box-shadow: var(--shadow-sm);
+    transform: translateY(-2px);
 }
 
 .module-tile-icon {
@@ -1222,12 +1219,13 @@ select {
     flex-direction: column;
     justify-content: space-between;
     gap: 14px;
-    transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s var(--ease-out);
+    transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s var(--ease-out);
 }
 
 .provider-card:hover {
     background: var(--bg-surface);
     border-color: var(--accent-teal);
+    box-shadow: var(--shadow-sm);
     transform: translateY(-2px);
 }
 
@@ -1414,8 +1412,9 @@ select {
 }
 
 .calc-result-panel {
-    background: linear-gradient(155deg, #0b1622 0%, #132538 70%, #0b4c49 100%);
+    background: #101f2e;
     color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: var(--radius-md);
     padding: 22px;
     display: flex;
@@ -1669,8 +1668,9 @@ select {
 /* ---------- Loop Load (Return-Load Chaining) ---------- */
 
 .loop-banner {
-    background: linear-gradient(125deg, #0b1622 0%, #163047 65%, #0a8f87 100%);
+    background: #101f2e;
     color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: var(--radius-lg);
     padding: 20px 24px;
     margin-bottom: 20px;
@@ -2044,13 +2044,13 @@ select {
 }
 
 .rp-savings-banner {
-    background: linear-gradient(135deg, #0b1622 0%, #102a3d 55%, #0a5753 100%);
+    background: #101f2e;
     color: #ffffff;
     border-radius: var(--radius-lg);
     padding: 24px 26px;
     margin-bottom: 20px;
-    border: 1px solid rgba(57, 214, 192, 0.35);
-    box-shadow: var(--shadow-md);
+    border: 1px solid rgba(10, 143, 135, 0.35);
+    box-shadow: var(--shadow-sm);
     display: grid;
     grid-template-columns: 1.25fr 1fr;
     gap: 22px;
@@ -2636,11 +2636,19 @@ select {
 }
 
 .connect-project-card {
-    border: 1px solid var(--border-subtle, #e2e8f0);
-    border-radius: var(--radius-md, 12px);
-    padding: 14px;
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-md);
+    padding: 16px;
     margin-bottom: 14px;
-    background: #ffffff;
+    background: var(--bg-surface);
+    box-shadow: var(--shadow-xs);
+    transition: transform 0.18s var(--ease-out), box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.connect-project-card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-sm);
+    border-color: var(--accent-teal);
 }
 
 .connect-milestone-row {
@@ -2662,8 +2670,9 @@ select {
 /* ---------- TruckLink MSME inside LOOP LOAD ---------- */
 
 .tl-brand-bar {
-    background: linear-gradient(120deg, #111827 0%, #1f2937 65%, #f59e0b 260%);
+    background: #101f2e;
     color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: var(--radius-lg);
     padding: 18px 22px;
     margin-bottom: 18px;
@@ -2672,12 +2681,13 @@ select {
     align-items: center;
     gap: 16px;
     flex-wrap: wrap;
-    border-left: 6px solid #f59e0b;
+    border-left: 4px solid var(--accent-teal);
 }
 
 .tl-yellow-badge {
-    background: #f59e0b;
-    color: #111827;
+    background: rgba(57, 214, 192, 0.16);
+    color: var(--accent-mint);
+    border: 1px solid rgba(57, 214, 192, 0.28);
     padding: 4px 10px;
     border-radius: 999px;
     font-family: var(--font-mono);
@@ -2689,8 +2699,8 @@ select {
 
 .tl-lang-bar {
     display: inline-flex;
-    background: rgba(255, 255, 255, 0.1);
-    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.16);
     border-radius: 999px;
     padding: 3px;
     gap: 3px;
@@ -2699,17 +2709,22 @@ select {
 .tl-lang-btn {
     border: none;
     background: transparent;
-    color: #e5e7eb;
+    color: #d3dde8;
     padding: 5px 11px;
     border-radius: 999px;
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
+    transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.tl-lang-btn:hover {
+    color: #ffffff;
 }
 
 .tl-lang-btn.active {
-    background: #f59e0b;
-    color: #111827;
+    background: var(--accent-teal);
+    color: #ffffff;
 }
 
 .tl-benefits-strip {
@@ -2915,16 +2930,6 @@ select {
     }
 }
 
-@media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
-        animation-duration: 0.01ms !important;
-        animation-iteration-count: 1 !important;
-        transition-duration: 0.01ms !important;
-    }
-}
-
 /* ---------- ROUTERESCUE Operations Control Deck ---------- */
 
 .rr-critical-banner {
@@ -2936,9 +2941,9 @@ select {
     padding: 14px 18px;
     margin-bottom: 18px;
     border-radius: var(--radius-md, 12px);
-    background: linear-gradient(120deg, #fef2f2 0%, #fff1f2 100%);
-    border: 1px solid #fca5a5;
-    border-left: 5px solid #dc2626;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    border-left: 4px solid #dc2626;
     color: #7f1d1d;
 }
 
@@ -3027,12 +3032,19 @@ select {
 }
 
 .rr-incident-card {
-    border: 1px solid var(--border-subtle, #e2e8f0);
-    border-radius: 14px;
-    padding: 16px;
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-md);
+    padding: 18px;
     margin-bottom: 16px;
-    background: #ffffff;
-    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+    background: var(--bg-surface);
+    box-shadow: var(--shadow-xs);
+    transition: transform 0.18s var(--ease-out), box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.rr-incident-card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-sm);
+    border-color: #cbd5e1;
 }
 
 .rr-incident-card.is-critical {
@@ -3157,17 +3169,18 @@ select {
 /* ---------- CO&CO (Connect & Coordinate) Masthead & Cards ---------- */
 
 .coco-masthead {
-    background: linear-gradient(135deg, #0b1e28 0%, #0f3d47 62%, #0d9488 165%);
+    background: #101f2e;
     color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: var(--radius-lg, 16px);
-    padding: 20px 24px;
+    padding: 22px 24px;
     margin-bottom: 18px;
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 18px;
     flex-wrap: wrap;
-    box-shadow: 0 10px 26px rgba(15, 23, 42, 0.14);
+    box-shadow: var(--shadow-sm);
 }
 
 .coco-masthead h1 {
@@ -3228,11 +3241,19 @@ select {
 }
 
 .coco-task-card {
-    border: 1px solid var(--border-subtle, #e2e8f0);
-    border-radius: 12px;
-    padding: 13px;
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-md);
+    padding: 14px;
     margin-bottom: 12px;
-    background: #ffffff;
+    background: var(--bg-surface);
+    box-shadow: var(--shadow-xs);
+    transition: transform 0.18s var(--ease-out), box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.coco-task-card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-sm);
+    border-color: var(--accent-teal);
 }
 
 .coco-task-card.has-conflict {
@@ -3271,4 +3292,140 @@ select {
 .site-lang-btn.active {
     background: var(--accent-teal, #0a8f87);
     color: #ffffff;
+}
+
+/* ---------- Smart Freight Rates Comparison ---------- */
+
+.fc-highlights-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 14px;
+}
+
+.fc-highlight-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-md);
+    padding: 18px;
+    box-shadow: var(--shadow-xs);
+    transition: transform 0.18s var(--ease-out), box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.fc-highlight-card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-sm);
+}
+
+.fc-highlight-card.is-cheapest {
+    border-top: 3px solid #16a34a;
+}
+
+.fc-highlight-card.is-fastest {
+    border-top: 3px solid var(--accent-teal);
+}
+
+.fc-warning-banner {
+    background: #fef2f2;
+    border: 1px solid #fca5a5;
+    border-left: 4px solid #dc2626;
+    color: #7f1d1d;
+    border-radius: 10px;
+    padding: 11px 14px;
+    font-size: 12.5px;
+    margin-bottom: 8px;
+}
+
+.fc-info-banner {
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    border-left: 4px solid #d97706;
+    color: #78350f;
+    border-radius: 10px;
+    padding: 11px 14px;
+    font-size: 12.5px;
+}
+
+/* ---------- Unified Calm Polish, Interactions & Responsive Safety ---------- */
+
+.section-card {
+    transition: box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.telemetry-card,
+.loop-leg-card,
+.connect-mini-stat,
+.rr-rec-card {
+    transition: transform 0.18s var(--ease-out), box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.telemetry-card:hover,
+.loop-leg-card:hover,
+.connect-mini-stat:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-sm);
+}
+
+.rr-rec-card:hover {
+    border-color: var(--accent-teal);
+    box-shadow: var(--shadow-xs);
+}
+
+.site-lang-btn {
+    transition: background-color 0.16s ease, color 0.16s ease, transform 0.16s var(--ease-out);
+}
+
+.site-lang-btn:hover {
+    background: rgba(16, 31, 46, 0.05);
+}
+
+.site-lang-btn.active:hover {
+    background: var(--accent-teal-hover);
+}
+
+@media (max-width: 720px) {
+    .page-hero {
+        align-items: flex-start;
+        gap: 14px;
+    }
+
+    .command-banner,
+    .coco-masthead,
+    .loop-banner,
+    .tl-brand-bar {
+        padding: 18px;
+    }
+
+    .rp-savings-banner {
+        grid-template-columns: 1fr;
+        padding: 18px;
+    }
+
+    .tl-benefits-strip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+
+    .btn:hover:not(:disabled),
+    .stat-card:hover,
+    .provider-card:hover,
+    .module-tile:hover,
+    .telemetry-card:hover,
+    .loop-leg-card:hover,
+    .connect-mini-stat:hover,
+    .connect-project-card:hover,
+    .rr-incident-card:hover,
+    .coco-task-card:hover,
+    .fc-highlight-card:hover {
+        transform: none !important;
+    }
 }

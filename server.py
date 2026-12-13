@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import csv
+import io
 import json
 import mimetypes
 import os
@@ -142,6 +144,40 @@ ALLOWED_TRACKING_MILESTONES = {
     "Exception / Hold",
 }
 MAX_DOC_UPLOAD_BYTES = 1_500_000
+USD_TO_INR_RATE = 92.4
+ALLOWED_FREIGHT_MODES = {"Sea", "Air", "Rail", "Truck"}
+ALLOWED_RATE_TYPES = {"Live", "Estimated", "Quote Needed"}
+PDF_SHIPPING_LINES = [
+    "Maersk",
+    "MSC",
+    "CMA CGM",
+    "Hapag-Lloyd",
+    "COSCO",
+    "OOCL",
+    "Ocean Network Express (ONE)",
+    "Evergreen",
+    "HMM",
+    "Yang Ming",
+    "ZIM",
+    "Wan Hai",
+    "PIL",
+    "Shipping Corporation of India",
+]
+PDF_CARGO_AIRLINES = [
+    "Emirates SkyCargo",
+    "Qatar Airways Cargo",
+    "Etihad Cargo",
+    "Air India",
+    "IndiGo CarGo",
+    "Blue Dart Aviation",
+    "Lufthansa Cargo",
+    "Cargolux",
+    "Turkish Cargo",
+    "Singapore Airlines Cargo",
+    "FedEx",
+    "UPS",
+    "DHL",
+]
 
 
 def _evaluate_vehicle_condition(
@@ -825,6 +861,14 @@ class Relay360Handler(BaseHTTPRequestHandler):
 
         if path == "/api/coco/activity":
             self._get_coco_activity(conn, user)
+            return
+
+        if path == "/api/freight-compare/rates":
+            self._get_freight_compare_rates(conn, query)
+            return
+
+        if path == "/api/freight-compare/export-pdf":
+            self._export_freight_compare_pdf(conn, query)
             return
 
         if path == "/api/loop/collab/overview":
@@ -2213,6 +2257,14 @@ class Relay360Handler(BaseHTTPRequestHandler):
             self._post_coco_notifications_read_all(conn, user)
             return
 
+        if path == "/api/freight-compare/rate-sheets":
+            self._post_freight_compare_rate_sheet(conn, user, body)
+            return
+
+        if path == "/api/freight-compare/quote":
+            self._post_freight_compare_quote(conn, user, body)
+            return
+
         if path.startswith("/api/coco/notifications/") and path.endswith("/read"):
             parts = path.split("/")
             if len(parts) == 6:
@@ -3598,6 +3650,643 @@ class Relay360Handler(BaseHTTPRequestHandler):
             else:
                 conn.execute("UPDATE disruption_notifications SET is_read = 1 WHERE user_id = ?", (user["id"],))
         self._send_json(HTTPStatus.OK, {"readAll": True})
+
+    @staticmethod
+    def _pdf_escape_text(val: str) -> str:
+        cleaned = str(val or "").encode("ascii", "replace").decode("ascii")
+        return cleaned.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+    def _build_freight_comparison_pdf(
+        self, title: str, subtitle: str, warnings: list[str], rows: list[dict[str, Any]]
+    ) -> bytes:
+        """Build a valid multi-page PDF 1.4 document with zero external dependencies."""
+        lines: list[str] = [
+            title,
+            subtitle,
+            "----------------------------------------------------------------------------------------------------",
+        ]
+        for w in warnings:
+            lines.append(f"! {w[:98]}")
+        if warnings:
+            lines.append("----------------------------------------------------------------------------------------------------")
+        lines.append(
+            f"{'Provider / Carrier':<28} | {'Mode':<5} | {'Type':<12} | {'Freight USD':<18} | {'Total USD':<16} | {'Transit':<8} | {'Validity':<14}"
+        )
+        lines.append("-" * 112)
+        for r in rows[:40]:
+            tags = []
+            if r.get("is_cheapest"):
+                tags.append("CHEAPEST")
+            if r.get("is_fastest"):
+                tags.append("FASTEST")
+            tag_str = f" [{'/'.join(tags)}]" if tags else ""
+            prov = (r["provider_name"] + tag_str)[:28]
+            t_str = f"{r['transit_days']}d" if r.get("transit_days") else "Verify"
+            lines.append(
+                f"{prov:<28} | {r['mode']:<5} | {r['rate_type']:<12} | {r['freight_display'][:18]:<18} | {r['total_display'][:16]:<16} | {t_str:<8} | {str(r['validity_note'])[:14]:<14}"
+            )
+
+        # Split lines into pages of 46 lines
+        page_chunks = [lines[i : i + 46] for i in range(0, len(lines), 46)] or [["No rates"]]
+        objects: list[bytes] = []
+        # Reserve 1: Catalog, 2: Pages, 3: Font
+        objects.append(b"<< /Type /Catalog /Pages 2 0 R >>")
+        page_refs = []
+        next_obj_id = 4
+        page_objs: list[tuple[int, bytes, int, bytes]] = []
+        for idx, chunk in enumerate(page_chunks):
+            page_id = next_obj_id
+            content_id = next_obj_id + 1
+            next_obj_id += 2
+            page_refs.append(f"{page_id} 0 R")
+
+            stream_cmds = ["BT", "/F1 8 Tf", "36 760 Td", "13 TL"]
+            for li, line_txt in enumerate(chunk):
+                if li == 0:
+                    stream_cmds.append(f"({self._pdf_escape_text(line_txt)}) Tj")
+                else:
+                    stream_cmds.append(f"T* ({self._pdf_escape_text(line_txt)}) Tj")
+            stream_cmds.append("ET")
+            stream_bytes = "\n".join(stream_cmds).encode("ascii")
+            content_obj = (
+                f"<< /Length {len(stream_bytes)} >>\nstream\n".encode("ascii")
+                + stream_bytes
+                + b"\nendstream"
+            )
+            page_obj = (
+                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 792 612] "
+                f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>"
+            ).encode("ascii")
+            page_objs.append((page_id, page_obj, content_id, content_obj))
+
+        pages_dict = f"<< /Type /Pages /Kids [{' '.join(page_refs)}] /Count {len(page_refs)} >>".encode("ascii")
+        font_dict = b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>"
+        objects = [objects[0], pages_dict, font_dict]
+        for _, p_obj, _, c_obj in page_objs:
+            objects.extend([p_obj, c_obj])
+
+        out = io.BytesIO()
+        out.write(b"%PDF-1.4\n")
+        offsets = [0]
+        for idx, obj in enumerate(objects, start=1):
+            offsets.append(out.tell())
+            out.write(f"{idx} 0 obj\n".encode("ascii"))
+            out.write(obj)
+            out.write(b"\nendobj\n")
+        xref_pos = out.tell()
+        out.write(f"xref\n0 {len(objects) + 1}\n".encode("ascii"))
+        out.write(b"0000000000 65535 f \n")
+        for off in offsets[1:]:
+            out.write(f"{off:010d} 00000 n \n".encode("ascii"))
+        out.write(
+            f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
+        )
+        return out.getvalue()
+
+    def _compute_freight_compare_payload(
+        self, conn: sqlite3.Connection, query: dict[str, list[str]]
+    ) -> dict[str, Any]:
+        orig_country = (query.get("origin_country", [""])[0] or "").strip()
+        orig_city = (query.get("origin_city", [""])[0] or "").strip()
+        orig_port = (query.get("origin_port", [""])[0] or "").strip()
+        dest_country = (query.get("dest_country", [""])[0] or "").strip()
+        dest_city = (query.get("dest_city", [""])[0] or "").strip()
+        dest_port = (query.get("dest_port", [""])[0] or "").strip()
+        mode = (query.get("mode", ["all"])[0] or "all").strip()
+        cargo_type = (query.get("cargo_type", ["General Cargo"])[0] or "General Cargo").strip()
+        container_size = (query.get("container_size", ["all"])[0] or "all").strip()
+        shipping_date = (query.get("shipping_date", ["2026-12-20"])[0] or "2026-12-20").strip()
+        sort_by = (query.get("sort", ["price_asc"])[0] or "price_asc").strip()
+        rate_filter = (query.get("rate_filter", ["all"])[0] or "all").strip()
+        include_carriers = (query.get("include_carriers", ["1"])[0] or "1").strip() in {"1", "true", "yes"}
+
+        try:
+            weight_kg = max(1.0, float(query.get("weight_kg", ["500"])[0] or 500))
+        except ValueError:
+            weight_kg = 500.0
+        try:
+            volume_cbm = max(0.5, float(query.get("volume_cbm", ["5"])[0] or 5))
+        except ValueError:
+            volume_cbm = 5.0
+
+        rows = conn.execute("SELECT * FROM freight_rate_entries ORDER BY COALESCE(entry_no, 9999) ASC, id ASC").fetchall()
+
+        def _matches_side(row_c: str, row_city: str, row_port: str, q_c: str, q_city: str, q_port: str) -> bool:
+            hay = f"{row_c} {row_city} {row_port}".lower()
+            for tok in (q_c, q_city, q_port):
+                t = tok.lower().strip()
+                if not t:
+                    continue
+                if t in {"dubai", "uae"} and ("dubai" in hay or "uae" in hay):
+                    continue
+                if t in {"uk", "united kingdom", "london"} and ("uk" in hay or "london" in hay):
+                    continue
+                if t in {"usa", "united states", "new york", "newark", "jfk"} and ("usa" in hay or "newark" in hay or "new york" in hay):
+                    continue
+                if "domestic" in hay and "india" in hay and (t == "india" or t in {"pune", "nashik", "bhiwandi", "mumbai", "delhi", "chennai", "hyderabad", "bengaluru"}):
+                    continue
+                if t not in hay:
+                    return False
+            return True
+
+        matched: list[dict[str, Any]] = []
+        for r in rows:
+            if mode != "all" and r["mode"].lower() != mode.lower():
+                continue
+            if not _matches_side(r["origin_country"], r["origin_city"], r["origin_port"], orig_country, orig_city, orig_port):
+                continue
+            if not _matches_side(r["dest_country"], r["dest_city"], r["dest_port"], dest_country, dest_city, dest_port):
+                continue
+            if container_size != "all":
+                cs_low = container_size.lower()
+                row_cs = f"{r['container_size']} {r['unit']}".lower()
+                if cs_low not in row_cs:
+                    continue
+
+            unit_low = r["unit"].lower()
+            rmin = r["rate_min_usd"]
+            rmax = r["rate_max_usd"] if r["rate_max_usd"] is not None else rmin
+
+            mult = 1.0
+            scale_note = ""
+            if unit_low == "per kg" and rmin is not None:
+                mult = weight_kg
+                scale_note = f"Base @ {weight_kg:g} kg ({r['rate_label']}/kg)"
+            elif "cbm" in unit_low and rmin is not None:
+                mult = volume_cbm
+                scale_note = f"Base @ {volume_cbm:g} CBM ({r['rate_label']}/CBM)"
+            elif unit_low == "per km" and rmin is not None:
+                est_km = 1415.0 if ("mumbai" in orig_city.lower() and "delhi" in dest_city.lower()) else 500.0
+                mult = est_km
+                scale_note = f"Est. {int(est_km)} km leg ({r['rate_label']})"
+            elif "t-km" in unit_low and rmin is not None:
+                est_tkm = max(1.0, (weight_kg / 1000.0) * 500.0)
+                mult = est_tkm
+                scale_note = f"Est. {est_tkm:g} t-km ({r['rate_label']})"
+
+            if rmin is not None:
+                freight_min = round(float(rmin) * mult, 2)
+                freight_max = round(float(rmax) * mult, 2)
+                freight_display = f"${freight_min:,.0f}" if abs(freight_min - freight_max) < 0.01 else f"${freight_min:,.0f}–${freight_max:,.0f}"
+                if unit_low in {"per kg", "per km", "lcl per cbm", "per gross t-km"}:
+                    freight_display = f"${freight_min:,.0f}" if abs(freight_min - freight_max) < 0.01 else f"${freight_min:,.0f}–${freight_max:,.0f}"
+
+                charges_list = [r["fuel_charge_usd"], r["port_charge_usd"], r["handling_charge_usd"], r["customs_charge_usd"]]
+                extra_ops = sum(float(c) for c in charges_list if c is not None)
+                extra_ins_tax = sum(float(c) for c in (r["insurance_usd"], r["tax_usd"]) if c is not None)
+                has_explicit_charges = any(c is not None for c in (*charges_list, r["insurance_usd"], r["tax_usd"]))
+
+                total_min = round(freight_min + extra_ops + extra_ins_tax, 2)
+                total_max = round(freight_max + extra_ops + extra_ins_tax, 2)
+                total_display = (
+                    f"${total_min:,.0f}"
+                    if abs(total_min - total_max) < 0.01
+                    else f"${total_min:,.0f}–${total_max:,.0f}"
+                )
+                if not has_explicit_charges:
+                    total_display += " (+ extras)"
+
+                fuel_port_display = (
+                    f"Fuel ${r['fuel_charge_usd'] or 0:g} · Port ${r['port_charge_usd'] or 0:g} · Handl ${r['handling_charge_usd'] or 0:g} · Cust ${r['customs_charge_usd'] or 0:g}"
+                    if any(c is not None for c in charges_list)
+                    else ("Toll incl.; port/customs extra" if "Toll included" in r["surcharges_note"] else "Extra / Unconfirmed")
+                )
+                ins_tax_display = (
+                    f"Ins ${r['insurance_usd'] or 0:g} · Tax ${r['tax_usd'] or 0:g}"
+                    if (r["insurance_usd"] is not None or r["tax_usd"] is not None)
+                    else "Extra / Unconfirmed"
+                )
+            else:
+                freight_min = None
+                freight_max = None
+                total_min = None
+                total_max = None
+                freight_display = "Request Quote"
+                total_display = "Request Quote"
+                fuel_port_display = "Verify with carrier"
+                ins_tax_display = "Verify with carrier"
+
+            matched.append(
+                {
+                    "id": f"entry-{r['id']}",
+                    "entry_no": r["entry_no"],
+                    "mode": r["mode"],
+                    "lane_label": r["lane_label"],
+                    "provider_name": r["provider_name"],
+                    "unit": r["unit"],
+                    "container_size": r["container_size"],
+                    "rate_label": r["rate_label"],
+                    "rate_type": r["rate_type"],
+                    "freight_min_usd": freight_min,
+                    "freight_max_usd": freight_max,
+                    "freight_display": freight_display,
+                    "scale_note": scale_note,
+                    "fuel_port_handling_customs": fuel_port_display,
+                    "insurance_and_taxes": ins_tax_display,
+                    "total_min_usd": total_min,
+                    "total_max_usd": total_max,
+                    "total_display": total_display,
+                    "transit_days": r["transit_days"],
+                    "validity_note": r["validity_note"],
+                    "confidence_note": r["confidence_note"],
+                    "surcharges_note": r["surcharges_note"],
+                    "source_name": r["source_name"],
+                    "source_type": r["source_type"],
+                    "is_cheapest": False,
+                    "is_fastest": False,
+                }
+            )
+
+        # Also surface uploaded CONNECT partner rate_cards matching city names if truck/sea/all
+        rc_rows = conn.execute(
+            """
+            SELECT rc.*, p.name AS partner_name, p.category
+            FROM rate_cards rc
+            JOIN providers p ON p.id = rc.partner_id
+            ORDER BY rc.id DESC
+            """
+        ).fetchall()
+        for rc in rc_rows:
+            rc_mode = "Sea" if rc["category"] == "Shipping Line" else "Truck"
+            if mode != "all" and mode.lower() != rc_mode.lower():
+                continue
+            if orig_city and orig_city.lower() not in rc["lane_from"].lower() and "domestic" not in orig_city.lower():
+                continue
+            if dest_city and dest_city.lower() not in rc["lane_to"].lower() and "domestic" not in dest_city.lower():
+                continue
+            usd_est = round(float(rc["amount"]) / USD_TO_INR_RATE, 2)
+            matched.append(
+                {
+                    "id": f"rc-{rc['id']}",
+                    "entry_no": None,
+                    "mode": rc_mode,
+                    "lane_label": f"{rc['lane_from']} → {rc['lane_to']}",
+                    "provider_name": f"{rc['partner_name']} (Rate Card)",
+                    "unit": rc["unit"],
+                    "container_size": container_size if container_size != "all" else "Standard",
+                    "rate_label": f"USD {usd_est:,.0f} (₹{rc['amount']:,})",
+                    "rate_type": "Estimated",
+                    "freight_min_usd": usd_est,
+                    "freight_max_usd": usd_est,
+                    "freight_display": f"${usd_est:,.0f}",
+                    "scale_note": f"Converted @ ₹{USD_TO_INR_RATE}/USD ({rc['unit']})",
+                    "fuel_port_handling_customs": "Verify with partner",
+                    "insurance_and_taxes": "Extra / GST",
+                    "total_min_usd": usd_est,
+                    "total_max_usd": usd_est,
+                    "total_display": f"${usd_est:,.0f} (+ extras)",
+                    "transit_days": rc["transit_days"],
+                    "validity_note": rc["valid_till"],
+                    "confidence_note": "Partner directory rate card",
+                    "surcharges_note": "Uploaded CONNECT partner rate card",
+                    "source_name": "CO&CO Partner Rate Card",
+                    "source_type": "Uploaded Rate Sheet",
+                    "is_cheapest": False,
+                    "is_fastest": False,
+                }
+            )
+
+        # Include named shipping lines / cargo airlines from PDF Page 3 as honest "Request Quote" rows
+        if include_carriers and mode in {"all", "Sea", "Air"}:
+            target_lane = f"{orig_country or orig_city or 'Origin'} → {dest_country or dest_city or 'Destination'}"
+            if mode in {"all", "Sea"}:
+                for line_name in PDF_SHIPPING_LINES[:6]:
+                    if any(line_name.lower() in m["provider_name"].lower() for m in matched):
+                        continue
+                    matched.append(
+                        {
+                            "id": f"carrier-sea-{line_name}",
+                            "entry_no": None,
+                            "mode": "Sea",
+                            "lane_label": target_lane,
+                            "provider_name": line_name,
+                            "unit": container_size if container_size not in {"all", "per kg"} else "20ft / 40ft",
+                            "container_size": container_size if container_size != "all" else "20ft / 40ft",
+                            "rate_label": "Quote needed",
+                            "rate_type": "Quote Needed",
+                            "freight_min_usd": None,
+                            "freight_max_usd": None,
+                            "freight_display": "Request Quote",
+                            "scale_note": "No carrier-wise quote published on sheet",
+                            "fuel_port_handling_customs": "Request Quote",
+                            "insurance_and_taxes": "Request Quote",
+                            "total_min_usd": None,
+                            "total_max_usd": None,
+                            "total_display": "Request Quote",
+                            "transit_days": None,
+                            "validity_note": "Confirm on lane",
+                            "confidence_note": "Carrier listed (names only; no carrier-wise tariff)",
+                            "surcharges_note": "Confirm current service & war/port surcharges",
+                            "source_name": "PDF Page 3 Shipping Lines List",
+                            "source_type": "Published Rate Sheet",
+                            "is_cheapest": False,
+                            "is_fastest": False,
+                        }
+                    )
+            if mode in {"all", "Air"}:
+                for air_name in PDF_CARGO_AIRLINES[:6]:
+                    if any(air_name.lower() in m["provider_name"].lower() for m in matched):
+                        continue
+                    matched.append(
+                        {
+                            "id": f"carrier-air-{air_name}",
+                            "entry_no": None,
+                            "mode": "Air",
+                            "lane_label": target_lane,
+                            "provider_name": air_name,
+                            "unit": "per kg",
+                            "container_size": "Air Cargo",
+                            "rate_label": "Quote needed",
+                            "rate_type": "Quote Needed",
+                            "freight_min_usd": None,
+                            "freight_max_usd": None,
+                            "freight_display": "Request Quote",
+                            "scale_note": "No airline-wise quote published on sheet",
+                            "fuel_port_handling_customs": "Request Quote",
+                            "insurance_and_taxes": "Request Quote",
+                            "total_min_usd": None,
+                            "total_max_usd": None,
+                            "total_display": "Request Quote",
+                            "transit_days": None,
+                            "validity_note": "Confirm on lane",
+                            "confidence_note": "Cargo airline listed (names only; no airline-wise tariff)",
+                            "surcharges_note": "Confirm FSC, SSC & customs clearance",
+                            "source_name": "PDF Page 3 Cargo Airlines List",
+                            "source_type": "Published Rate Sheet",
+                            "is_cheapest": False,
+                            "is_fastest": False,
+                        }
+                    )
+
+        # Filter by Live / Estimated / Priced Only
+        if rate_filter == "priced":
+            matched = [m for m in matched if m["total_min_usd"] is not None]
+        elif rate_filter in {"Live", "Estimated", "Quote Needed"}:
+            matched = [m for m in matched if m["rate_type"] == rate_filter]
+
+        # Sort
+        if sort_by == "price_desc":
+            matched.sort(key=lambda m: (m["total_min_usd"] is None, -(m["total_min_usd"] or 0)))
+        elif sort_by == "speed_asc":
+            matched.sort(key=lambda m: (m["transit_days"] is None, m["transit_days"] or 9999, m["total_min_usd"] or 999999))
+        else:
+            matched.sort(key=lambda m: (m["total_min_usd"] is None, m["total_min_usd"] or 999999, m["transit_days"] or 9999))
+
+        # Mark cheapest & fastest strictly among non-expired priced rows
+        priced_candidates = [
+            m for m in matched if m["total_min_usd"] is not None and "expired" not in (m["validity_note"] or "").lower()
+        ] or [m for m in matched if m["total_min_usd"] is not None]
+
+        cheapest_id = None
+        fastest_id = None
+        if priced_candidates:
+            ch = min(priced_candidates, key=lambda m: m["total_min_usd"])
+            ch["is_cheapest"] = True
+            cheapest_id = ch["id"]
+        timed_candidates = [m for m in priced_candidates if m["transit_days"] is not None]
+        if timed_candidates:
+            fa = min(timed_candidates, key=lambda m: (m["transit_days"], m["total_min_usd"]))
+            fa["is_fastest"] = True
+            fastest_id = fa["id"]
+
+        # Corridor & compliance warnings directly from PDF
+        warnings: list[str] = []
+        lane_text = f"{orig_country} {orig_city} {orig_port} {dest_country} {dest_city} {dest_port}".lower()
+        if ("dubai" in lane_text or "uae" in lane_text) and mode in {"all", "Sea"}:
+            warnings.append(
+                "DUBAI WARNING: Strait of Hormuz closure reported. China-Dubai rates spiked to USD 10,000-12,000 + surcharges; Hapag-Lloyd war risk surcharge USD 1,500/TEU. Treat low published Dubai sea rates as LOW CONFIDENCE until verified."
+            )
+        if mode in {"Rail", "Truck"} and orig_country and dest_country and orig_country.lower() != dest_country.lower():
+            warnings.append(
+                "INTERNATIONAL RAIL/TRUCK NOTICE: No ordinary through rail or truck service is priced between India and Dubai, USA, Australia, Japan, China, UK, or France. Rail/Truck tariffs apply to India domestic legs (to/from port) only."
+            )
+        warnings.append(
+            f"Rates shown strictly from published indicative sheet (prepared 13 Dec 2026; USD 1 = Rs {USD_TO_INR_RATE}) and uploaded rate sheets. Surcharges, customs, port charges & taxes are extra unless explicitly itemized."
+        )
+
+        uploaded_count = conn.execute(
+            "SELECT COUNT(*) FROM freight_rate_entries WHERE source_type = 'Uploaded Rate Sheet'"
+        ).fetchone()[0]
+
+        return {
+            "rates": matched,
+            "warnings": warnings,
+            "cheapest_id": cheapest_id,
+            "fastest_id": fastest_id,
+            "usd_inr_rate": USD_TO_INR_RATE,
+            "uploaded_sheets_count": uploaded_count,
+            "query": {
+                "origin": f"{orig_country} {orig_city} {orig_port}".strip() or "All Origins",
+                "destination": f"{dest_country} {dest_city} {dest_port}".strip() or "All Destinations",
+                "mode": mode,
+                "cargo_type": cargo_type,
+                "weight_kg": weight_kg,
+                "volume_cbm": volume_cbm,
+                "container_size": container_size,
+                "shipping_date": shipping_date,
+            },
+        }
+
+    def _get_freight_compare_rates(
+        self, conn: sqlite3.Connection, query: dict[str, list[str]]
+    ) -> None:
+        self._send_json(HTTPStatus.OK, self._compute_freight_compare_payload(conn, query))
+
+    def _export_freight_compare_pdf(
+        self, conn: sqlite3.Connection, query: dict[str, list[str]]
+    ) -> None:
+        payload = self._compute_freight_compare_payload(conn, query)
+        q = payload["query"]
+        subtitle = (
+            f"Lane: {q['origin']} -> {q['destination']} | Mode: {q['mode']} | "
+            f"Cargo: {q['cargo_type']} ({q['weight_kg']:g} kg, {q['volume_cbm']:g} CBM) | Date: {q['shipping_date']}"
+        )
+        pdf_bytes = self._build_freight_comparison_pdf(
+            "RELAY360 Smart Freight Rates Comparison (USD)",
+            subtitle,
+            payload["warnings"],
+            payload["rates"],
+        )
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/pdf")
+        self.send_header("Content-Length", str(len(pdf_bytes)))
+        self.send_header("Content-Disposition", 'attachment; filename="relay360-freight-rate-comparison.pdf"')
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(pdf_bytes)
+
+    def _post_freight_compare_rate_sheet(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        rows_input = body.get("rows")
+        csv_text = str(body.get("csv_text", "")).strip()
+        parsed_rows: list[dict[str, Any]] = []
+
+        if isinstance(rows_input, list) and rows_input:
+            parsed_rows = [r for r in rows_input if isinstance(r, dict)]
+        elif csv_text:
+            reader = csv.DictReader(io.StringIO(csv_text))
+            parsed_rows = [dict(r) for r in reader]
+
+        if not parsed_rows:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "Provide non-empty rate sheet 'rows' JSON array or 'csv_text'.",
+            )
+            return
+
+        now = utc_now_iso()
+        inserted: list[dict[str, Any]] = []
+
+        def _opt_float(val: Any) -> Optional[float]:
+            if val is None or str(val).strip() == "":
+                return None
+            return float(val)
+
+        with conn:
+            for item in parsed_rows:
+                mode = str(item.get("mode", "")).strip().title()
+                provider_name = str(item.get("provider_name", "")).strip()
+                orig_country = str(item.get("origin_country", "")).strip() or "India"
+                orig_city = str(item.get("origin_city", "")).strip()
+                orig_port = str(item.get("origin_port", "")).strip()
+                dest_country = str(item.get("dest_country", "")).strip()
+                dest_city = str(item.get("dest_city", "")).strip()
+                dest_port = str(item.get("dest_port", "")).strip()
+                unit = str(item.get("unit", "20ft")).strip() or "20ft"
+                container_size = str(item.get("container_size", unit)).strip() or unit
+                rate_type = str(item.get("rate_type", "Estimated")).strip()
+                validity_note = str(item.get("validity_note", "2027-01-31")).strip() or "Verify"
+                source_name = str(item.get("source_name", f"Uploaded by {user['business_name']}")).strip()
+
+                if mode not in ALLOWED_FREIGHT_MODES or not provider_name or not dest_country:
+                    self._send_error_json(
+                        HTTPStatus.BAD_REQUEST,
+                        "Each row requires valid mode (Sea/Air/Rail/Truck), provider_name, and dest_country.",
+                    )
+                    return
+                if rate_type not in ALLOWED_RATE_TYPES:
+                    self._send_error_json(
+                        HTTPStatus.BAD_REQUEST,
+                        "rate_type must be Live, Estimated, or Quote Needed.",
+                    )
+                    return
+
+                try:
+                    rmin = _opt_float(item.get("rate_min_usd"))
+                    rmax = _opt_float(item.get("rate_max_usd")) or rmin
+                    fuel = _opt_float(item.get("fuel_charge_usd"))
+                    port = _opt_float(item.get("port_charge_usd"))
+                    handling = _opt_float(item.get("handling_charge_usd"))
+                    customs = _opt_float(item.get("customs_charge_usd"))
+                    insurance = _opt_float(item.get("insurance_usd"))
+                    tax = _opt_float(item.get("tax_usd"))
+                    tdays_raw = item.get("transit_days")
+                    tdays = int(tdays_raw) if tdays_raw is not None and str(tdays_raw).strip() != "" else None
+                except (TypeError, ValueError):
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Numeric rate/charge fields are invalid.")
+                    return
+
+                if rmin is None:
+                    rate_type = "Quote Needed"
+                    rate_label = "Quote needed"
+                elif rmax is not None and abs(rmax - rmin) > 0.01:
+                    rate_label = f"USD {rmin:,.2f}-{rmax:,.2f}"
+                else:
+                    rate_label = f"USD {rmin:,.2f}"
+
+                lane_label = f"{orig_country} ({orig_city or 'Any'}) to {dest_country} ({dest_city or 'Any'})"
+                cur = conn.execute(
+                    """
+                    INSERT INTO freight_rate_entries (
+                        entry_no, mode, origin_country, origin_city, origin_port,
+                        dest_country, dest_city, dest_port, lane_label, provider_name,
+                        unit, container_size, rate_min_usd, rate_max_usd, rate_label,
+                        rate_type, fuel_charge_usd, port_charge_usd, handling_charge_usd,
+                        customs_charge_usd, insurance_usd, tax_usd, surcharges_note,
+                        transit_days, validity_note, confidence_note, source_name,
+                        source_type, uploaded_by, created_at
+                    )
+                    VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Uploaded Rate Sheet', ?, ?)
+                    """,
+                    (
+                        mode, orig_country, orig_city, orig_port,
+                        dest_country, dest_city, dest_port, lane_label, provider_name,
+                        unit, container_size, rmin, rmax, rate_label,
+                        rate_type, fuel, port, handling, customs, insurance, tax,
+                        str(item.get("surcharges_note", "Itemized from uploaded rate sheet")).strip(),
+                        tdays, validity_note,
+                        str(item.get("confidence_note", "Verified uploaded provider sheet")).strip(),
+                        source_name, user["id"], now,
+                    ),
+                )
+                row = conn.execute("SELECT * FROM freight_rate_entries WHERE id = ?", (cur.lastrowid,)).fetchone()
+                inserted.append(_row_to_dict(row))
+
+        self._send_json(
+            HTTPStatus.CREATED,
+            {"inserted_count": len(inserted), "entries": inserted},
+        )
+
+    def _post_freight_compare_quote(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        provider_name = str(body.get("provider_name", "")).strip()
+        origin = str(body.get("origin", "")).strip()
+        destination = str(body.get("destination", "")).strip()
+        mode = str(body.get("mode", "Sea")).strip()
+        cargo_type = str(body.get("cargo_type", "General Cargo")).strip()
+        container_size = str(body.get("container_size", "")).strip()
+        shipping_date = str(body.get("shipping_date", "")).strip()
+        notes = str(body.get("notes", "")).strip()
+
+        if not provider_name or not origin or not destination:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "provider_name, origin, and destination are required to request a quote.",
+            )
+            return
+
+        # Match existing directory provider or fallback cleanly to an active forwarder/transporter id
+        prov = conn.execute(
+            "SELECT id, service FROM providers WHERE LOWER(name) LIKE ? ORDER BY id ASC LIMIT 1",
+            (f"%{provider_name.split('(')[0].strip().lower()}%",),
+        ).fetchone()
+        if not prov:
+            prov = conn.execute(
+                "SELECT id, service FROM providers WHERE category IN ('Freight Forwarder', 'Shipping Line', 'Transporter') ORDER BY id ASC LIMIT 1"
+            ).fetchone()
+        if not prov:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "No provider reference available in directory.")
+            return
+
+        full_notes = (
+            f"[{mode} · {container_size or 'Standard'} · {cargo_type} · Ship Date: {shipping_date or 'Flexible'}] {notes}"
+        ).strip()
+
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO quotation_requests (
+                    user_id, provider_id, provider_name, service, notes, status,
+                    pickup, destination, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?, ?)
+                """,
+                (
+                    user["id"],
+                    prov["id"],
+                    provider_name,
+                    f"{mode} Freight ({container_size or 'Standard'})",
+                    full_notes,
+                    origin,
+                    destination,
+                    utc_now_iso(),
+                ),
+            )
+            row = conn.execute("SELECT * FROM quotation_requests WHERE id = ?", (cur.lastrowid,)).fetchone()
+
+        self._send_json(HTTPStatus.CREATED, {"quotation": _row_to_dict(row)})
 
     # ---------- PATCH Handlers ----------
 
@@ -7784,6 +8473,643 @@ class Relay360Handler(BaseHTTPRequestHandler):
                 conn.execute("UPDATE coco_notifications SET is_read = 1 WHERE user_id = ?", (user["id"],))
         self._send_json(HTTPStatus.OK, {"readAll": True})
 
+    @staticmethod
+    def _pdf_escape_text(val: str) -> str:
+        cleaned = str(val or "").encode("ascii", "replace").decode("ascii")
+        return cleaned.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+    def _build_freight_comparison_pdf(
+        self, title: str, subtitle: str, warnings: list[str], rows: list[dict[str, Any]]
+    ) -> bytes:
+        """Build a valid multi-page PDF 1.4 document with zero external dependencies."""
+        lines: list[str] = [
+            title,
+            subtitle,
+            "----------------------------------------------------------------------------------------------------",
+        ]
+        for w in warnings:
+            lines.append(f"! {w[:98]}")
+        if warnings:
+            lines.append("----------------------------------------------------------------------------------------------------")
+        lines.append(
+            f"{'Provider / Carrier':<28} | {'Mode':<5} | {'Type':<12} | {'Freight USD':<18} | {'Total USD':<16} | {'Transit':<8} | {'Validity':<14}"
+        )
+        lines.append("-" * 112)
+        for r in rows[:40]:
+            tags = []
+            if r.get("is_cheapest"):
+                tags.append("CHEAPEST")
+            if r.get("is_fastest"):
+                tags.append("FASTEST")
+            tag_str = f" [{'/'.join(tags)}]" if tags else ""
+            prov = (r["provider_name"] + tag_str)[:28]
+            t_str = f"{r['transit_days']}d" if r.get("transit_days") else "Verify"
+            lines.append(
+                f"{prov:<28} | {r['mode']:<5} | {r['rate_type']:<12} | {r['freight_display'][:18]:<18} | {r['total_display'][:16]:<16} | {t_str:<8} | {str(r['validity_note'])[:14]:<14}"
+            )
+
+        # Split lines into pages of 46 lines
+        page_chunks = [lines[i : i + 46] for i in range(0, len(lines), 46)] or [["No rates"]]
+        objects: list[bytes] = []
+        # Reserve 1: Catalog, 2: Pages, 3: Font
+        objects.append(b"<< /Type /Catalog /Pages 2 0 R >>")
+        page_refs = []
+        next_obj_id = 4
+        page_objs: list[tuple[int, bytes, int, bytes]] = []
+        for idx, chunk in enumerate(page_chunks):
+            page_id = next_obj_id
+            content_id = next_obj_id + 1
+            next_obj_id += 2
+            page_refs.append(f"{page_id} 0 R")
+
+            stream_cmds = ["BT", "/F1 8 Tf", "36 760 Td", "13 TL"]
+            for li, line_txt in enumerate(chunk):
+                if li == 0:
+                    stream_cmds.append(f"({self._pdf_escape_text(line_txt)}) Tj")
+                else:
+                    stream_cmds.append(f"T* ({self._pdf_escape_text(line_txt)}) Tj")
+            stream_cmds.append("ET")
+            stream_bytes = "\n".join(stream_cmds).encode("ascii")
+            content_obj = (
+                f"<< /Length {len(stream_bytes)} >>\nstream\n".encode("ascii")
+                + stream_bytes
+                + b"\nendstream"
+            )
+            page_obj = (
+                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 792 612] "
+                f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>"
+            ).encode("ascii")
+            page_objs.append((page_id, page_obj, content_id, content_obj))
+
+        pages_dict = f"<< /Type /Pages /Kids [{' '.join(page_refs)}] /Count {len(page_refs)} >>".encode("ascii")
+        font_dict = b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>"
+        objects = [objects[0], pages_dict, font_dict]
+        for _, p_obj, _, c_obj in page_objs:
+            objects.extend([p_obj, c_obj])
+
+        out = io.BytesIO()
+        out.write(b"%PDF-1.4\n")
+        offsets = [0]
+        for idx, obj in enumerate(objects, start=1):
+            offsets.append(out.tell())
+            out.write(f"{idx} 0 obj\n".encode("ascii"))
+            out.write(obj)
+            out.write(b"\nendobj\n")
+        xref_pos = out.tell()
+        out.write(f"xref\n0 {len(objects) + 1}\n".encode("ascii"))
+        out.write(b"0000000000 65535 f \n")
+        for off in offsets[1:]:
+            out.write(f"{off:010d} 00000 n \n".encode("ascii"))
+        out.write(
+            f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
+        )
+        return out.getvalue()
+
+    def _compute_freight_compare_payload(
+        self, conn: sqlite3.Connection, query: dict[str, list[str]]
+    ) -> dict[str, Any]:
+        orig_country = (query.get("origin_country", [""])[0] or "").strip()
+        orig_city = (query.get("origin_city", [""])[0] or "").strip()
+        orig_port = (query.get("origin_port", [""])[0] or "").strip()
+        dest_country = (query.get("dest_country", [""])[0] or "").strip()
+        dest_city = (query.get("dest_city", [""])[0] or "").strip()
+        dest_port = (query.get("dest_port", [""])[0] or "").strip()
+        mode = (query.get("mode", ["all"])[0] or "all").strip()
+        cargo_type = (query.get("cargo_type", ["General Cargo"])[0] or "General Cargo").strip()
+        container_size = (query.get("container_size", ["all"])[0] or "all").strip()
+        shipping_date = (query.get("shipping_date", ["2026-12-20"])[0] or "2026-12-20").strip()
+        sort_by = (query.get("sort", ["price_asc"])[0] or "price_asc").strip()
+        rate_filter = (query.get("rate_filter", ["all"])[0] or "all").strip()
+        include_carriers = (query.get("include_carriers", ["1"])[0] or "1").strip() in {"1", "true", "yes"}
+
+        try:
+            weight_kg = max(1.0, float(query.get("weight_kg", ["500"])[0] or 500))
+        except ValueError:
+            weight_kg = 500.0
+        try:
+            volume_cbm = max(0.5, float(query.get("volume_cbm", ["5"])[0] or 5))
+        except ValueError:
+            volume_cbm = 5.0
+
+        rows = conn.execute("SELECT * FROM freight_rate_entries ORDER BY COALESCE(entry_no, 9999) ASC, id ASC").fetchall()
+
+        def _matches_side(row_c: str, row_city: str, row_port: str, q_c: str, q_city: str, q_port: str) -> bool:
+            hay = f"{row_c} {row_city} {row_port}".lower()
+            for tok in (q_c, q_city, q_port):
+                t = tok.lower().strip()
+                if not t:
+                    continue
+                if t in {"dubai", "uae"} and ("dubai" in hay or "uae" in hay):
+                    continue
+                if t in {"uk", "united kingdom", "london"} and ("uk" in hay or "london" in hay):
+                    continue
+                if t in {"usa", "united states", "new york", "newark", "jfk"} and ("usa" in hay or "newark" in hay or "new york" in hay):
+                    continue
+                if "domestic" in hay and "india" in hay and (t == "india" or t in {"pune", "nashik", "bhiwandi", "mumbai", "delhi", "chennai", "hyderabad", "bengaluru"}):
+                    continue
+                if t not in hay:
+                    return False
+            return True
+
+        matched: list[dict[str, Any]] = []
+        for r in rows:
+            if mode != "all" and r["mode"].lower() != mode.lower():
+                continue
+            if not _matches_side(r["origin_country"], r["origin_city"], r["origin_port"], orig_country, orig_city, orig_port):
+                continue
+            if not _matches_side(r["dest_country"], r["dest_city"], r["dest_port"], dest_country, dest_city, dest_port):
+                continue
+            if container_size != "all":
+                cs_low = container_size.lower()
+                row_cs = f"{r['container_size']} {r['unit']}".lower()
+                if cs_low not in row_cs:
+                    continue
+
+            unit_low = r["unit"].lower()
+            rmin = r["rate_min_usd"]
+            rmax = r["rate_max_usd"] if r["rate_max_usd"] is not None else rmin
+
+            mult = 1.0
+            scale_note = ""
+            if unit_low == "per kg" and rmin is not None:
+                mult = weight_kg
+                scale_note = f"Base @ {weight_kg:g} kg ({r['rate_label']}/kg)"
+            elif "cbm" in unit_low and rmin is not None:
+                mult = volume_cbm
+                scale_note = f"Base @ {volume_cbm:g} CBM ({r['rate_label']}/CBM)"
+            elif unit_low == "per km" and rmin is not None:
+                est_km = 1415.0 if ("mumbai" in orig_city.lower() and "delhi" in dest_city.lower()) else 500.0
+                mult = est_km
+                scale_note = f"Est. {int(est_km)} km leg ({r['rate_label']})"
+            elif "t-km" in unit_low and rmin is not None:
+                est_tkm = max(1.0, (weight_kg / 1000.0) * 500.0)
+                mult = est_tkm
+                scale_note = f"Est. {est_tkm:g} t-km ({r['rate_label']})"
+
+            if rmin is not None:
+                freight_min = round(float(rmin) * mult, 2)
+                freight_max = round(float(rmax) * mult, 2)
+                freight_display = f"${freight_min:,.0f}" if abs(freight_min - freight_max) < 0.01 else f"${freight_min:,.0f}–${freight_max:,.0f}"
+                if unit_low in {"per kg", "per km", "lcl per cbm", "per gross t-km"}:
+                    freight_display = f"${freight_min:,.0f}" if abs(freight_min - freight_max) < 0.01 else f"${freight_min:,.0f}–${freight_max:,.0f}"
+
+                charges_list = [r["fuel_charge_usd"], r["port_charge_usd"], r["handling_charge_usd"], r["customs_charge_usd"]]
+                extra_ops = sum(float(c) for c in charges_list if c is not None)
+                extra_ins_tax = sum(float(c) for c in (r["insurance_usd"], r["tax_usd"]) if c is not None)
+                has_explicit_charges = any(c is not None for c in (*charges_list, r["insurance_usd"], r["tax_usd"]))
+
+                total_min = round(freight_min + extra_ops + extra_ins_tax, 2)
+                total_max = round(freight_max + extra_ops + extra_ins_tax, 2)
+                total_display = (
+                    f"${total_min:,.0f}"
+                    if abs(total_min - total_max) < 0.01
+                    else f"${total_min:,.0f}–${total_max:,.0f}"
+                )
+                if not has_explicit_charges:
+                    total_display += " (+ extras)"
+
+                fuel_port_display = (
+                    f"Fuel ${r['fuel_charge_usd'] or 0:g} · Port ${r['port_charge_usd'] or 0:g} · Handl ${r['handling_charge_usd'] or 0:g} · Cust ${r['customs_charge_usd'] or 0:g}"
+                    if any(c is not None for c in charges_list)
+                    else ("Toll incl.; port/customs extra" if "Toll included" in r["surcharges_note"] else "Extra / Unconfirmed")
+                )
+                ins_tax_display = (
+                    f"Ins ${r['insurance_usd'] or 0:g} · Tax ${r['tax_usd'] or 0:g}"
+                    if (r["insurance_usd"] is not None or r["tax_usd"] is not None)
+                    else "Extra / Unconfirmed"
+                )
+            else:
+                freight_min = None
+                freight_max = None
+                total_min = None
+                total_max = None
+                freight_display = "Request Quote"
+                total_display = "Request Quote"
+                fuel_port_display = "Verify with carrier"
+                ins_tax_display = "Verify with carrier"
+
+            matched.append(
+                {
+                    "id": f"entry-{r['id']}",
+                    "entry_no": r["entry_no"],
+                    "mode": r["mode"],
+                    "lane_label": r["lane_label"],
+                    "provider_name": r["provider_name"],
+                    "unit": r["unit"],
+                    "container_size": r["container_size"],
+                    "rate_label": r["rate_label"],
+                    "rate_type": r["rate_type"],
+                    "freight_min_usd": freight_min,
+                    "freight_max_usd": freight_max,
+                    "freight_display": freight_display,
+                    "scale_note": scale_note,
+                    "fuel_port_handling_customs": fuel_port_display,
+                    "insurance_and_taxes": ins_tax_display,
+                    "total_min_usd": total_min,
+                    "total_max_usd": total_max,
+                    "total_display": total_display,
+                    "transit_days": r["transit_days"],
+                    "validity_note": r["validity_note"],
+                    "confidence_note": r["confidence_note"],
+                    "surcharges_note": r["surcharges_note"],
+                    "source_name": r["source_name"],
+                    "source_type": r["source_type"],
+                    "is_cheapest": False,
+                    "is_fastest": False,
+                }
+            )
+
+        # Also surface uploaded CONNECT partner rate_cards matching city names if truck/sea/all
+        rc_rows = conn.execute(
+            """
+            SELECT rc.*, p.name AS partner_name, p.category
+            FROM rate_cards rc
+            JOIN providers p ON p.id = rc.partner_id
+            ORDER BY rc.id DESC
+            """
+        ).fetchall()
+        for rc in rc_rows:
+            rc_mode = "Sea" if rc["category"] == "Shipping Line" else "Truck"
+            if mode != "all" and mode.lower() != rc_mode.lower():
+                continue
+            if orig_city and orig_city.lower() not in rc["lane_from"].lower() and "domestic" not in orig_city.lower():
+                continue
+            if dest_city and dest_city.lower() not in rc["lane_to"].lower() and "domestic" not in dest_city.lower():
+                continue
+            usd_est = round(float(rc["amount"]) / USD_TO_INR_RATE, 2)
+            matched.append(
+                {
+                    "id": f"rc-{rc['id']}",
+                    "entry_no": None,
+                    "mode": rc_mode,
+                    "lane_label": f"{rc['lane_from']} → {rc['lane_to']}",
+                    "provider_name": f"{rc['partner_name']} (Rate Card)",
+                    "unit": rc["unit"],
+                    "container_size": container_size if container_size != "all" else "Standard",
+                    "rate_label": f"USD {usd_est:,.0f} (₹{rc['amount']:,})",
+                    "rate_type": "Estimated",
+                    "freight_min_usd": usd_est,
+                    "freight_max_usd": usd_est,
+                    "freight_display": f"${usd_est:,.0f}",
+                    "scale_note": f"Converted @ ₹{USD_TO_INR_RATE}/USD ({rc['unit']})",
+                    "fuel_port_handling_customs": "Verify with partner",
+                    "insurance_and_taxes": "Extra / GST",
+                    "total_min_usd": usd_est,
+                    "total_max_usd": usd_est,
+                    "total_display": f"${usd_est:,.0f} (+ extras)",
+                    "transit_days": rc["transit_days"],
+                    "validity_note": rc["valid_till"],
+                    "confidence_note": "Partner directory rate card",
+                    "surcharges_note": "Uploaded CONNECT partner rate card",
+                    "source_name": "CO&CO Partner Rate Card",
+                    "source_type": "Uploaded Rate Sheet",
+                    "is_cheapest": False,
+                    "is_fastest": False,
+                }
+            )
+
+        # Include named shipping lines / cargo airlines from PDF Page 3 as honest "Request Quote" rows
+        if include_carriers and mode in {"all", "Sea", "Air"}:
+            target_lane = f"{orig_country or orig_city or 'Origin'} → {dest_country or dest_city or 'Destination'}"
+            if mode in {"all", "Sea"}:
+                for line_name in PDF_SHIPPING_LINES[:6]:
+                    if any(line_name.lower() in m["provider_name"].lower() for m in matched):
+                        continue
+                    matched.append(
+                        {
+                            "id": f"carrier-sea-{line_name}",
+                            "entry_no": None,
+                            "mode": "Sea",
+                            "lane_label": target_lane,
+                            "provider_name": line_name,
+                            "unit": container_size if container_size not in {"all", "per kg"} else "20ft / 40ft",
+                            "container_size": container_size if container_size != "all" else "20ft / 40ft",
+                            "rate_label": "Quote needed",
+                            "rate_type": "Quote Needed",
+                            "freight_min_usd": None,
+                            "freight_max_usd": None,
+                            "freight_display": "Request Quote",
+                            "scale_note": "No carrier-wise quote published on sheet",
+                            "fuel_port_handling_customs": "Request Quote",
+                            "insurance_and_taxes": "Request Quote",
+                            "total_min_usd": None,
+                            "total_max_usd": None,
+                            "total_display": "Request Quote",
+                            "transit_days": None,
+                            "validity_note": "Confirm on lane",
+                            "confidence_note": "Carrier listed (names only; no carrier-wise tariff)",
+                            "surcharges_note": "Confirm current service & war/port surcharges",
+                            "source_name": "PDF Page 3 Shipping Lines List",
+                            "source_type": "Published Rate Sheet",
+                            "is_cheapest": False,
+                            "is_fastest": False,
+                        }
+                    )
+            if mode in {"all", "Air"}:
+                for air_name in PDF_CARGO_AIRLINES[:6]:
+                    if any(air_name.lower() in m["provider_name"].lower() for m in matched):
+                        continue
+                    matched.append(
+                        {
+                            "id": f"carrier-air-{air_name}",
+                            "entry_no": None,
+                            "mode": "Air",
+                            "lane_label": target_lane,
+                            "provider_name": air_name,
+                            "unit": "per kg",
+                            "container_size": "Air Cargo",
+                            "rate_label": "Quote needed",
+                            "rate_type": "Quote Needed",
+                            "freight_min_usd": None,
+                            "freight_max_usd": None,
+                            "freight_display": "Request Quote",
+                            "scale_note": "No airline-wise quote published on sheet",
+                            "fuel_port_handling_customs": "Request Quote",
+                            "insurance_and_taxes": "Request Quote",
+                            "total_min_usd": None,
+                            "total_max_usd": None,
+                            "total_display": "Request Quote",
+                            "transit_days": None,
+                            "validity_note": "Confirm on lane",
+                            "confidence_note": "Cargo airline listed (names only; no airline-wise tariff)",
+                            "surcharges_note": "Confirm FSC, SSC & customs clearance",
+                            "source_name": "PDF Page 3 Cargo Airlines List",
+                            "source_type": "Published Rate Sheet",
+                            "is_cheapest": False,
+                            "is_fastest": False,
+                        }
+                    )
+
+        # Filter by Live / Estimated / Priced Only
+        if rate_filter == "priced":
+            matched = [m for m in matched if m["total_min_usd"] is not None]
+        elif rate_filter in {"Live", "Estimated", "Quote Needed"}:
+            matched = [m for m in matched if m["rate_type"] == rate_filter]
+
+        # Sort
+        if sort_by == "price_desc":
+            matched.sort(key=lambda m: (m["total_min_usd"] is None, -(m["total_min_usd"] or 0)))
+        elif sort_by == "speed_asc":
+            matched.sort(key=lambda m: (m["transit_days"] is None, m["transit_days"] or 9999, m["total_min_usd"] or 999999))
+        else:
+            matched.sort(key=lambda m: (m["total_min_usd"] is None, m["total_min_usd"] or 999999, m["transit_days"] or 9999))
+
+        # Mark cheapest & fastest strictly among non-expired priced rows
+        priced_candidates = [
+            m for m in matched if m["total_min_usd"] is not None and "expired" not in (m["validity_note"] or "").lower()
+        ] or [m for m in matched if m["total_min_usd"] is not None]
+
+        cheapest_id = None
+        fastest_id = None
+        if priced_candidates:
+            ch = min(priced_candidates, key=lambda m: m["total_min_usd"])
+            ch["is_cheapest"] = True
+            cheapest_id = ch["id"]
+        timed_candidates = [m for m in priced_candidates if m["transit_days"] is not None]
+        if timed_candidates:
+            fa = min(timed_candidates, key=lambda m: (m["transit_days"], m["total_min_usd"]))
+            fa["is_fastest"] = True
+            fastest_id = fa["id"]
+
+        # Corridor & compliance warnings directly from PDF
+        warnings: list[str] = []
+        lane_text = f"{orig_country} {orig_city} {orig_port} {dest_country} {dest_city} {dest_port}".lower()
+        if ("dubai" in lane_text or "uae" in lane_text) and mode in {"all", "Sea"}:
+            warnings.append(
+                "DUBAI WARNING: Strait of Hormuz closure reported. China-Dubai rates spiked to USD 10,000-12,000 + surcharges; Hapag-Lloyd war risk surcharge USD 1,500/TEU. Treat low published Dubai sea rates as LOW CONFIDENCE until verified."
+            )
+        if mode in {"Rail", "Truck"} and orig_country and dest_country and orig_country.lower() != dest_country.lower():
+            warnings.append(
+                "INTERNATIONAL RAIL/TRUCK NOTICE: No ordinary through rail or truck service is priced between India and Dubai, USA, Australia, Japan, China, UK, or France. Rail/Truck tariffs apply to India domestic legs (to/from port) only."
+            )
+        warnings.append(
+            f"Rates shown strictly from published indicative sheet (prepared 13 Dec 2026; USD 1 = Rs {USD_TO_INR_RATE}) and uploaded rate sheets. Surcharges, customs, port charges & taxes are extra unless explicitly itemized."
+        )
+
+        uploaded_count = conn.execute(
+            "SELECT COUNT(*) FROM freight_rate_entries WHERE source_type = 'Uploaded Rate Sheet'"
+        ).fetchone()[0]
+
+        return {
+            "rates": matched,
+            "warnings": warnings,
+            "cheapest_id": cheapest_id,
+            "fastest_id": fastest_id,
+            "usd_inr_rate": USD_TO_INR_RATE,
+            "uploaded_sheets_count": uploaded_count,
+            "query": {
+                "origin": f"{orig_country} {orig_city} {orig_port}".strip() or "All Origins",
+                "destination": f"{dest_country} {dest_city} {dest_port}".strip() or "All Destinations",
+                "mode": mode,
+                "cargo_type": cargo_type,
+                "weight_kg": weight_kg,
+                "volume_cbm": volume_cbm,
+                "container_size": container_size,
+                "shipping_date": shipping_date,
+            },
+        }
+
+    def _get_freight_compare_rates(
+        self, conn: sqlite3.Connection, query: dict[str, list[str]]
+    ) -> None:
+        self._send_json(HTTPStatus.OK, self._compute_freight_compare_payload(conn, query))
+
+    def _export_freight_compare_pdf(
+        self, conn: sqlite3.Connection, query: dict[str, list[str]]
+    ) -> None:
+        payload = self._compute_freight_compare_payload(conn, query)
+        q = payload["query"]
+        subtitle = (
+            f"Lane: {q['origin']} -> {q['destination']} | Mode: {q['mode']} | "
+            f"Cargo: {q['cargo_type']} ({q['weight_kg']:g} kg, {q['volume_cbm']:g} CBM) | Date: {q['shipping_date']}"
+        )
+        pdf_bytes = self._build_freight_comparison_pdf(
+            "RELAY360 Smart Freight Rates Comparison (USD)",
+            subtitle,
+            payload["warnings"],
+            payload["rates"],
+        )
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/pdf")
+        self.send_header("Content-Length", str(len(pdf_bytes)))
+        self.send_header("Content-Disposition", 'attachment; filename="relay360-freight-rate-comparison.pdf"')
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(pdf_bytes)
+
+    def _post_freight_compare_rate_sheet(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        rows_input = body.get("rows")
+        csv_text = str(body.get("csv_text", "")).strip()
+        parsed_rows: list[dict[str, Any]] = []
+
+        if isinstance(rows_input, list) and rows_input:
+            parsed_rows = [r for r in rows_input if isinstance(r, dict)]
+        elif csv_text:
+            reader = csv.DictReader(io.StringIO(csv_text))
+            parsed_rows = [dict(r) for r in reader]
+
+        if not parsed_rows:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "Provide non-empty rate sheet 'rows' JSON array or 'csv_text'.",
+            )
+            return
+
+        now = utc_now_iso()
+        inserted: list[dict[str, Any]] = []
+
+        def _opt_float(val: Any) -> Optional[float]:
+            if val is None or str(val).strip() == "":
+                return None
+            return float(val)
+
+        with conn:
+            for item in parsed_rows:
+                mode = str(item.get("mode", "")).strip().title()
+                provider_name = str(item.get("provider_name", "")).strip()
+                orig_country = str(item.get("origin_country", "")).strip() or "India"
+                orig_city = str(item.get("origin_city", "")).strip()
+                orig_port = str(item.get("origin_port", "")).strip()
+                dest_country = str(item.get("dest_country", "")).strip()
+                dest_city = str(item.get("dest_city", "")).strip()
+                dest_port = str(item.get("dest_port", "")).strip()
+                unit = str(item.get("unit", "20ft")).strip() or "20ft"
+                container_size = str(item.get("container_size", unit)).strip() or unit
+                rate_type = str(item.get("rate_type", "Estimated")).strip()
+                validity_note = str(item.get("validity_note", "2027-01-31")).strip() or "Verify"
+                source_name = str(item.get("source_name", f"Uploaded by {user['business_name']}")).strip()
+
+                if mode not in ALLOWED_FREIGHT_MODES or not provider_name or not dest_country:
+                    self._send_error_json(
+                        HTTPStatus.BAD_REQUEST,
+                        "Each row requires valid mode (Sea/Air/Rail/Truck), provider_name, and dest_country.",
+                    )
+                    return
+                if rate_type not in ALLOWED_RATE_TYPES:
+                    self._send_error_json(
+                        HTTPStatus.BAD_REQUEST,
+                        "rate_type must be Live, Estimated, or Quote Needed.",
+                    )
+                    return
+
+                try:
+                    rmin = _opt_float(item.get("rate_min_usd"))
+                    rmax = _opt_float(item.get("rate_max_usd")) or rmin
+                    fuel = _opt_float(item.get("fuel_charge_usd"))
+                    port = _opt_float(item.get("port_charge_usd"))
+                    handling = _opt_float(item.get("handling_charge_usd"))
+                    customs = _opt_float(item.get("customs_charge_usd"))
+                    insurance = _opt_float(item.get("insurance_usd"))
+                    tax = _opt_float(item.get("tax_usd"))
+                    tdays_raw = item.get("transit_days")
+                    tdays = int(tdays_raw) if tdays_raw is not None and str(tdays_raw).strip() != "" else None
+                except (TypeError, ValueError):
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Numeric rate/charge fields are invalid.")
+                    return
+
+                if rmin is None:
+                    rate_type = "Quote Needed"
+                    rate_label = "Quote needed"
+                elif rmax is not None and abs(rmax - rmin) > 0.01:
+                    rate_label = f"USD {rmin:,.2f}-{rmax:,.2f}"
+                else:
+                    rate_label = f"USD {rmin:,.2f}"
+
+                lane_label = f"{orig_country} ({orig_city or 'Any'}) to {dest_country} ({dest_city or 'Any'})"
+                cur = conn.execute(
+                    """
+                    INSERT INTO freight_rate_entries (
+                        entry_no, mode, origin_country, origin_city, origin_port,
+                        dest_country, dest_city, dest_port, lane_label, provider_name,
+                        unit, container_size, rate_min_usd, rate_max_usd, rate_label,
+                        rate_type, fuel_charge_usd, port_charge_usd, handling_charge_usd,
+                        customs_charge_usd, insurance_usd, tax_usd, surcharges_note,
+                        transit_days, validity_note, confidence_note, source_name,
+                        source_type, uploaded_by, created_at
+                    )
+                    VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Uploaded Rate Sheet', ?, ?)
+                    """,
+                    (
+                        mode, orig_country, orig_city, orig_port,
+                        dest_country, dest_city, dest_port, lane_label, provider_name,
+                        unit, container_size, rmin, rmax, rate_label,
+                        rate_type, fuel, port, handling, customs, insurance, tax,
+                        str(item.get("surcharges_note", "Itemized from uploaded rate sheet")).strip(),
+                        tdays, validity_note,
+                        str(item.get("confidence_note", "Verified uploaded provider sheet")).strip(),
+                        source_name, user["id"], now,
+                    ),
+                )
+                row = conn.execute("SELECT * FROM freight_rate_entries WHERE id = ?", (cur.lastrowid,)).fetchone()
+                inserted.append(_row_to_dict(row))
+
+        self._send_json(
+            HTTPStatus.CREATED,
+            {"inserted_count": len(inserted), "entries": inserted},
+        )
+
+    def _post_freight_compare_quote(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        provider_name = str(body.get("provider_name", "")).strip()
+        origin = str(body.get("origin", "")).strip()
+        destination = str(body.get("destination", "")).strip()
+        mode = str(body.get("mode", "Sea")).strip()
+        cargo_type = str(body.get("cargo_type", "General Cargo")).strip()
+        container_size = str(body.get("container_size", "")).strip()
+        shipping_date = str(body.get("shipping_date", "")).strip()
+        notes = str(body.get("notes", "")).strip()
+
+        if not provider_name or not origin or not destination:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "provider_name, origin, and destination are required to request a quote.",
+            )
+            return
+
+        # Match existing directory provider or fallback cleanly to an active forwarder/transporter id
+        prov = conn.execute(
+            "SELECT id, service FROM providers WHERE LOWER(name) LIKE ? ORDER BY id ASC LIMIT 1",
+            (f"%{provider_name.split('(')[0].strip().lower()}%",),
+        ).fetchone()
+        if not prov:
+            prov = conn.execute(
+                "SELECT id, service FROM providers WHERE category IN ('Freight Forwarder', 'Shipping Line', 'Transporter') ORDER BY id ASC LIMIT 1"
+            ).fetchone()
+        if not prov:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "No provider reference available in directory.")
+            return
+
+        full_notes = (
+            f"[{mode} · {container_size or 'Standard'} · {cargo_type} · Ship Date: {shipping_date or 'Flexible'}] {notes}"
+        ).strip()
+
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO quotation_requests (
+                    user_id, provider_id, provider_name, service, notes, status,
+                    pickup, destination, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?, ?)
+                """,
+                (
+                    user["id"],
+                    prov["id"],
+                    provider_name,
+                    f"{mode} Freight ({container_size or 'Standard'})",
+                    full_notes,
+                    origin,
+                    destination,
+                    utc_now_iso(),
+                ),
+            )
+            row = conn.execute("SELECT * FROM quotation_requests WHERE id = ?", (cur.lastrowid,)).fetchone()
+
+        self._send_json(HTTPStatus.CREATED, {"quotation": _row_to_dict(row)})
+
     def _patch_complaint(
         self, conn: sqlite3.Connection, user: sqlite3.Row, complaint_id: int, body: dict[str, Any]
     ) -> None:
@@ -8227,6 +9553,643 @@ class Relay360Handler(BaseHTTPRequestHandler):
             else:
                 conn.execute("UPDATE coco_notifications SET is_read = 1 WHERE user_id = ?", (user["id"],))
         self._send_json(HTTPStatus.OK, {"readAll": True})
+
+    @staticmethod
+    def _pdf_escape_text(val: str) -> str:
+        cleaned = str(val or "").encode("ascii", "replace").decode("ascii")
+        return cleaned.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+    def _build_freight_comparison_pdf(
+        self, title: str, subtitle: str, warnings: list[str], rows: list[dict[str, Any]]
+    ) -> bytes:
+        """Build a valid multi-page PDF 1.4 document with zero external dependencies."""
+        lines: list[str] = [
+            title,
+            subtitle,
+            "----------------------------------------------------------------------------------------------------",
+        ]
+        for w in warnings:
+            lines.append(f"! {w[:98]}")
+        if warnings:
+            lines.append("----------------------------------------------------------------------------------------------------")
+        lines.append(
+            f"{'Provider / Carrier':<28} | {'Mode':<5} | {'Type':<12} | {'Freight USD':<18} | {'Total USD':<16} | {'Transit':<8} | {'Validity':<14}"
+        )
+        lines.append("-" * 112)
+        for r in rows[:40]:
+            tags = []
+            if r.get("is_cheapest"):
+                tags.append("CHEAPEST")
+            if r.get("is_fastest"):
+                tags.append("FASTEST")
+            tag_str = f" [{'/'.join(tags)}]" if tags else ""
+            prov = (r["provider_name"] + tag_str)[:28]
+            t_str = f"{r['transit_days']}d" if r.get("transit_days") else "Verify"
+            lines.append(
+                f"{prov:<28} | {r['mode']:<5} | {r['rate_type']:<12} | {r['freight_display'][:18]:<18} | {r['total_display'][:16]:<16} | {t_str:<8} | {str(r['validity_note'])[:14]:<14}"
+            )
+
+        # Split lines into pages of 46 lines
+        page_chunks = [lines[i : i + 46] for i in range(0, len(lines), 46)] or [["No rates"]]
+        objects: list[bytes] = []
+        # Reserve 1: Catalog, 2: Pages, 3: Font
+        objects.append(b"<< /Type /Catalog /Pages 2 0 R >>")
+        page_refs = []
+        next_obj_id = 4
+        page_objs: list[tuple[int, bytes, int, bytes]] = []
+        for idx, chunk in enumerate(page_chunks):
+            page_id = next_obj_id
+            content_id = next_obj_id + 1
+            next_obj_id += 2
+            page_refs.append(f"{page_id} 0 R")
+
+            stream_cmds = ["BT", "/F1 8 Tf", "36 760 Td", "13 TL"]
+            for li, line_txt in enumerate(chunk):
+                if li == 0:
+                    stream_cmds.append(f"({self._pdf_escape_text(line_txt)}) Tj")
+                else:
+                    stream_cmds.append(f"T* ({self._pdf_escape_text(line_txt)}) Tj")
+            stream_cmds.append("ET")
+            stream_bytes = "\n".join(stream_cmds).encode("ascii")
+            content_obj = (
+                f"<< /Length {len(stream_bytes)} >>\nstream\n".encode("ascii")
+                + stream_bytes
+                + b"\nendstream"
+            )
+            page_obj = (
+                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 792 612] "
+                f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>"
+            ).encode("ascii")
+            page_objs.append((page_id, page_obj, content_id, content_obj))
+
+        pages_dict = f"<< /Type /Pages /Kids [{' '.join(page_refs)}] /Count {len(page_refs)} >>".encode("ascii")
+        font_dict = b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>"
+        objects = [objects[0], pages_dict, font_dict]
+        for _, p_obj, _, c_obj in page_objs:
+            objects.extend([p_obj, c_obj])
+
+        out = io.BytesIO()
+        out.write(b"%PDF-1.4\n")
+        offsets = [0]
+        for idx, obj in enumerate(objects, start=1):
+            offsets.append(out.tell())
+            out.write(f"{idx} 0 obj\n".encode("ascii"))
+            out.write(obj)
+            out.write(b"\nendobj\n")
+        xref_pos = out.tell()
+        out.write(f"xref\n0 {len(objects) + 1}\n".encode("ascii"))
+        out.write(b"0000000000 65535 f \n")
+        for off in offsets[1:]:
+            out.write(f"{off:010d} 00000 n \n".encode("ascii"))
+        out.write(
+            f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
+        )
+        return out.getvalue()
+
+    def _compute_freight_compare_payload(
+        self, conn: sqlite3.Connection, query: dict[str, list[str]]
+    ) -> dict[str, Any]:
+        orig_country = (query.get("origin_country", [""])[0] or "").strip()
+        orig_city = (query.get("origin_city", [""])[0] or "").strip()
+        orig_port = (query.get("origin_port", [""])[0] or "").strip()
+        dest_country = (query.get("dest_country", [""])[0] or "").strip()
+        dest_city = (query.get("dest_city", [""])[0] or "").strip()
+        dest_port = (query.get("dest_port", [""])[0] or "").strip()
+        mode = (query.get("mode", ["all"])[0] or "all").strip()
+        cargo_type = (query.get("cargo_type", ["General Cargo"])[0] or "General Cargo").strip()
+        container_size = (query.get("container_size", ["all"])[0] or "all").strip()
+        shipping_date = (query.get("shipping_date", ["2026-12-20"])[0] or "2026-12-20").strip()
+        sort_by = (query.get("sort", ["price_asc"])[0] or "price_asc").strip()
+        rate_filter = (query.get("rate_filter", ["all"])[0] or "all").strip()
+        include_carriers = (query.get("include_carriers", ["1"])[0] or "1").strip() in {"1", "true", "yes"}
+
+        try:
+            weight_kg = max(1.0, float(query.get("weight_kg", ["500"])[0] or 500))
+        except ValueError:
+            weight_kg = 500.0
+        try:
+            volume_cbm = max(0.5, float(query.get("volume_cbm", ["5"])[0] or 5))
+        except ValueError:
+            volume_cbm = 5.0
+
+        rows = conn.execute("SELECT * FROM freight_rate_entries ORDER BY COALESCE(entry_no, 9999) ASC, id ASC").fetchall()
+
+        def _matches_side(row_c: str, row_city: str, row_port: str, q_c: str, q_city: str, q_port: str) -> bool:
+            hay = f"{row_c} {row_city} {row_port}".lower()
+            for tok in (q_c, q_city, q_port):
+                t = tok.lower().strip()
+                if not t:
+                    continue
+                if t in {"dubai", "uae"} and ("dubai" in hay or "uae" in hay):
+                    continue
+                if t in {"uk", "united kingdom", "london"} and ("uk" in hay or "london" in hay):
+                    continue
+                if t in {"usa", "united states", "new york", "newark", "jfk"} and ("usa" in hay or "newark" in hay or "new york" in hay):
+                    continue
+                if "domestic" in hay and "india" in hay and (t == "india" or t in {"pune", "nashik", "bhiwandi", "mumbai", "delhi", "chennai", "hyderabad", "bengaluru"}):
+                    continue
+                if t not in hay:
+                    return False
+            return True
+
+        matched: list[dict[str, Any]] = []
+        for r in rows:
+            if mode != "all" and r["mode"].lower() != mode.lower():
+                continue
+            if not _matches_side(r["origin_country"], r["origin_city"], r["origin_port"], orig_country, orig_city, orig_port):
+                continue
+            if not _matches_side(r["dest_country"], r["dest_city"], r["dest_port"], dest_country, dest_city, dest_port):
+                continue
+            if container_size != "all":
+                cs_low = container_size.lower()
+                row_cs = f"{r['container_size']} {r['unit']}".lower()
+                if cs_low not in row_cs:
+                    continue
+
+            unit_low = r["unit"].lower()
+            rmin = r["rate_min_usd"]
+            rmax = r["rate_max_usd"] if r["rate_max_usd"] is not None else rmin
+
+            mult = 1.0
+            scale_note = ""
+            if unit_low == "per kg" and rmin is not None:
+                mult = weight_kg
+                scale_note = f"Base @ {weight_kg:g} kg ({r['rate_label']}/kg)"
+            elif "cbm" in unit_low and rmin is not None:
+                mult = volume_cbm
+                scale_note = f"Base @ {volume_cbm:g} CBM ({r['rate_label']}/CBM)"
+            elif unit_low == "per km" and rmin is not None:
+                est_km = 1415.0 if ("mumbai" in orig_city.lower() and "delhi" in dest_city.lower()) else 500.0
+                mult = est_km
+                scale_note = f"Est. {int(est_km)} km leg ({r['rate_label']})"
+            elif "t-km" in unit_low and rmin is not None:
+                est_tkm = max(1.0, (weight_kg / 1000.0) * 500.0)
+                mult = est_tkm
+                scale_note = f"Est. {est_tkm:g} t-km ({r['rate_label']})"
+
+            if rmin is not None:
+                freight_min = round(float(rmin) * mult, 2)
+                freight_max = round(float(rmax) * mult, 2)
+                freight_display = f"${freight_min:,.0f}" if abs(freight_min - freight_max) < 0.01 else f"${freight_min:,.0f}–${freight_max:,.0f}"
+                if unit_low in {"per kg", "per km", "lcl per cbm", "per gross t-km"}:
+                    freight_display = f"${freight_min:,.0f}" if abs(freight_min - freight_max) < 0.01 else f"${freight_min:,.0f}–${freight_max:,.0f}"
+
+                charges_list = [r["fuel_charge_usd"], r["port_charge_usd"], r["handling_charge_usd"], r["customs_charge_usd"]]
+                extra_ops = sum(float(c) for c in charges_list if c is not None)
+                extra_ins_tax = sum(float(c) for c in (r["insurance_usd"], r["tax_usd"]) if c is not None)
+                has_explicit_charges = any(c is not None for c in (*charges_list, r["insurance_usd"], r["tax_usd"]))
+
+                total_min = round(freight_min + extra_ops + extra_ins_tax, 2)
+                total_max = round(freight_max + extra_ops + extra_ins_tax, 2)
+                total_display = (
+                    f"${total_min:,.0f}"
+                    if abs(total_min - total_max) < 0.01
+                    else f"${total_min:,.0f}–${total_max:,.0f}"
+                )
+                if not has_explicit_charges:
+                    total_display += " (+ extras)"
+
+                fuel_port_display = (
+                    f"Fuel ${r['fuel_charge_usd'] or 0:g} · Port ${r['port_charge_usd'] or 0:g} · Handl ${r['handling_charge_usd'] or 0:g} · Cust ${r['customs_charge_usd'] or 0:g}"
+                    if any(c is not None for c in charges_list)
+                    else ("Toll incl.; port/customs extra" if "Toll included" in r["surcharges_note"] else "Extra / Unconfirmed")
+                )
+                ins_tax_display = (
+                    f"Ins ${r['insurance_usd'] or 0:g} · Tax ${r['tax_usd'] or 0:g}"
+                    if (r["insurance_usd"] is not None or r["tax_usd"] is not None)
+                    else "Extra / Unconfirmed"
+                )
+            else:
+                freight_min = None
+                freight_max = None
+                total_min = None
+                total_max = None
+                freight_display = "Request Quote"
+                total_display = "Request Quote"
+                fuel_port_display = "Verify with carrier"
+                ins_tax_display = "Verify with carrier"
+
+            matched.append(
+                {
+                    "id": f"entry-{r['id']}",
+                    "entry_no": r["entry_no"],
+                    "mode": r["mode"],
+                    "lane_label": r["lane_label"],
+                    "provider_name": r["provider_name"],
+                    "unit": r["unit"],
+                    "container_size": r["container_size"],
+                    "rate_label": r["rate_label"],
+                    "rate_type": r["rate_type"],
+                    "freight_min_usd": freight_min,
+                    "freight_max_usd": freight_max,
+                    "freight_display": freight_display,
+                    "scale_note": scale_note,
+                    "fuel_port_handling_customs": fuel_port_display,
+                    "insurance_and_taxes": ins_tax_display,
+                    "total_min_usd": total_min,
+                    "total_max_usd": total_max,
+                    "total_display": total_display,
+                    "transit_days": r["transit_days"],
+                    "validity_note": r["validity_note"],
+                    "confidence_note": r["confidence_note"],
+                    "surcharges_note": r["surcharges_note"],
+                    "source_name": r["source_name"],
+                    "source_type": r["source_type"],
+                    "is_cheapest": False,
+                    "is_fastest": False,
+                }
+            )
+
+        # Also surface uploaded CONNECT partner rate_cards matching city names if truck/sea/all
+        rc_rows = conn.execute(
+            """
+            SELECT rc.*, p.name AS partner_name, p.category
+            FROM rate_cards rc
+            JOIN providers p ON p.id = rc.partner_id
+            ORDER BY rc.id DESC
+            """
+        ).fetchall()
+        for rc in rc_rows:
+            rc_mode = "Sea" if rc["category"] == "Shipping Line" else "Truck"
+            if mode != "all" and mode.lower() != rc_mode.lower():
+                continue
+            if orig_city and orig_city.lower() not in rc["lane_from"].lower() and "domestic" not in orig_city.lower():
+                continue
+            if dest_city and dest_city.lower() not in rc["lane_to"].lower() and "domestic" not in dest_city.lower():
+                continue
+            usd_est = round(float(rc["amount"]) / USD_TO_INR_RATE, 2)
+            matched.append(
+                {
+                    "id": f"rc-{rc['id']}",
+                    "entry_no": None,
+                    "mode": rc_mode,
+                    "lane_label": f"{rc['lane_from']} → {rc['lane_to']}",
+                    "provider_name": f"{rc['partner_name']} (Rate Card)",
+                    "unit": rc["unit"],
+                    "container_size": container_size if container_size != "all" else "Standard",
+                    "rate_label": f"USD {usd_est:,.0f} (₹{rc['amount']:,})",
+                    "rate_type": "Estimated",
+                    "freight_min_usd": usd_est,
+                    "freight_max_usd": usd_est,
+                    "freight_display": f"${usd_est:,.0f}",
+                    "scale_note": f"Converted @ ₹{USD_TO_INR_RATE}/USD ({rc['unit']})",
+                    "fuel_port_handling_customs": "Verify with partner",
+                    "insurance_and_taxes": "Extra / GST",
+                    "total_min_usd": usd_est,
+                    "total_max_usd": usd_est,
+                    "total_display": f"${usd_est:,.0f} (+ extras)",
+                    "transit_days": rc["transit_days"],
+                    "validity_note": rc["valid_till"],
+                    "confidence_note": "Partner directory rate card",
+                    "surcharges_note": "Uploaded CONNECT partner rate card",
+                    "source_name": "CO&CO Partner Rate Card",
+                    "source_type": "Uploaded Rate Sheet",
+                    "is_cheapest": False,
+                    "is_fastest": False,
+                }
+            )
+
+        # Include named shipping lines / cargo airlines from PDF Page 3 as honest "Request Quote" rows
+        if include_carriers and mode in {"all", "Sea", "Air"}:
+            target_lane = f"{orig_country or orig_city or 'Origin'} → {dest_country or dest_city or 'Destination'}"
+            if mode in {"all", "Sea"}:
+                for line_name in PDF_SHIPPING_LINES[:6]:
+                    if any(line_name.lower() in m["provider_name"].lower() for m in matched):
+                        continue
+                    matched.append(
+                        {
+                            "id": f"carrier-sea-{line_name}",
+                            "entry_no": None,
+                            "mode": "Sea",
+                            "lane_label": target_lane,
+                            "provider_name": line_name,
+                            "unit": container_size if container_size not in {"all", "per kg"} else "20ft / 40ft",
+                            "container_size": container_size if container_size != "all" else "20ft / 40ft",
+                            "rate_label": "Quote needed",
+                            "rate_type": "Quote Needed",
+                            "freight_min_usd": None,
+                            "freight_max_usd": None,
+                            "freight_display": "Request Quote",
+                            "scale_note": "No carrier-wise quote published on sheet",
+                            "fuel_port_handling_customs": "Request Quote",
+                            "insurance_and_taxes": "Request Quote",
+                            "total_min_usd": None,
+                            "total_max_usd": None,
+                            "total_display": "Request Quote",
+                            "transit_days": None,
+                            "validity_note": "Confirm on lane",
+                            "confidence_note": "Carrier listed (names only; no carrier-wise tariff)",
+                            "surcharges_note": "Confirm current service & war/port surcharges",
+                            "source_name": "PDF Page 3 Shipping Lines List",
+                            "source_type": "Published Rate Sheet",
+                            "is_cheapest": False,
+                            "is_fastest": False,
+                        }
+                    )
+            if mode in {"all", "Air"}:
+                for air_name in PDF_CARGO_AIRLINES[:6]:
+                    if any(air_name.lower() in m["provider_name"].lower() for m in matched):
+                        continue
+                    matched.append(
+                        {
+                            "id": f"carrier-air-{air_name}",
+                            "entry_no": None,
+                            "mode": "Air",
+                            "lane_label": target_lane,
+                            "provider_name": air_name,
+                            "unit": "per kg",
+                            "container_size": "Air Cargo",
+                            "rate_label": "Quote needed",
+                            "rate_type": "Quote Needed",
+                            "freight_min_usd": None,
+                            "freight_max_usd": None,
+                            "freight_display": "Request Quote",
+                            "scale_note": "No airline-wise quote published on sheet",
+                            "fuel_port_handling_customs": "Request Quote",
+                            "insurance_and_taxes": "Request Quote",
+                            "total_min_usd": None,
+                            "total_max_usd": None,
+                            "total_display": "Request Quote",
+                            "transit_days": None,
+                            "validity_note": "Confirm on lane",
+                            "confidence_note": "Cargo airline listed (names only; no airline-wise tariff)",
+                            "surcharges_note": "Confirm FSC, SSC & customs clearance",
+                            "source_name": "PDF Page 3 Cargo Airlines List",
+                            "source_type": "Published Rate Sheet",
+                            "is_cheapest": False,
+                            "is_fastest": False,
+                        }
+                    )
+
+        # Filter by Live / Estimated / Priced Only
+        if rate_filter == "priced":
+            matched = [m for m in matched if m["total_min_usd"] is not None]
+        elif rate_filter in {"Live", "Estimated", "Quote Needed"}:
+            matched = [m for m in matched if m["rate_type"] == rate_filter]
+
+        # Sort
+        if sort_by == "price_desc":
+            matched.sort(key=lambda m: (m["total_min_usd"] is None, -(m["total_min_usd"] or 0)))
+        elif sort_by == "speed_asc":
+            matched.sort(key=lambda m: (m["transit_days"] is None, m["transit_days"] or 9999, m["total_min_usd"] or 999999))
+        else:
+            matched.sort(key=lambda m: (m["total_min_usd"] is None, m["total_min_usd"] or 999999, m["transit_days"] or 9999))
+
+        # Mark cheapest & fastest strictly among non-expired priced rows
+        priced_candidates = [
+            m for m in matched if m["total_min_usd"] is not None and "expired" not in (m["validity_note"] or "").lower()
+        ] or [m for m in matched if m["total_min_usd"] is not None]
+
+        cheapest_id = None
+        fastest_id = None
+        if priced_candidates:
+            ch = min(priced_candidates, key=lambda m: m["total_min_usd"])
+            ch["is_cheapest"] = True
+            cheapest_id = ch["id"]
+        timed_candidates = [m for m in priced_candidates if m["transit_days"] is not None]
+        if timed_candidates:
+            fa = min(timed_candidates, key=lambda m: (m["transit_days"], m["total_min_usd"]))
+            fa["is_fastest"] = True
+            fastest_id = fa["id"]
+
+        # Corridor & compliance warnings directly from PDF
+        warnings: list[str] = []
+        lane_text = f"{orig_country} {orig_city} {orig_port} {dest_country} {dest_city} {dest_port}".lower()
+        if ("dubai" in lane_text or "uae" in lane_text) and mode in {"all", "Sea"}:
+            warnings.append(
+                "DUBAI WARNING: Strait of Hormuz closure reported. China-Dubai rates spiked to USD 10,000-12,000 + surcharges; Hapag-Lloyd war risk surcharge USD 1,500/TEU. Treat low published Dubai sea rates as LOW CONFIDENCE until verified."
+            )
+        if mode in {"Rail", "Truck"} and orig_country and dest_country and orig_country.lower() != dest_country.lower():
+            warnings.append(
+                "INTERNATIONAL RAIL/TRUCK NOTICE: No ordinary through rail or truck service is priced between India and Dubai, USA, Australia, Japan, China, UK, or France. Rail/Truck tariffs apply to India domestic legs (to/from port) only."
+            )
+        warnings.append(
+            f"Rates shown strictly from published indicative sheet (prepared 13 Dec 2026; USD 1 = Rs {USD_TO_INR_RATE}) and uploaded rate sheets. Surcharges, customs, port charges & taxes are extra unless explicitly itemized."
+        )
+
+        uploaded_count = conn.execute(
+            "SELECT COUNT(*) FROM freight_rate_entries WHERE source_type = 'Uploaded Rate Sheet'"
+        ).fetchone()[0]
+
+        return {
+            "rates": matched,
+            "warnings": warnings,
+            "cheapest_id": cheapest_id,
+            "fastest_id": fastest_id,
+            "usd_inr_rate": USD_TO_INR_RATE,
+            "uploaded_sheets_count": uploaded_count,
+            "query": {
+                "origin": f"{orig_country} {orig_city} {orig_port}".strip() or "All Origins",
+                "destination": f"{dest_country} {dest_city} {dest_port}".strip() or "All Destinations",
+                "mode": mode,
+                "cargo_type": cargo_type,
+                "weight_kg": weight_kg,
+                "volume_cbm": volume_cbm,
+                "container_size": container_size,
+                "shipping_date": shipping_date,
+            },
+        }
+
+    def _get_freight_compare_rates(
+        self, conn: sqlite3.Connection, query: dict[str, list[str]]
+    ) -> None:
+        self._send_json(HTTPStatus.OK, self._compute_freight_compare_payload(conn, query))
+
+    def _export_freight_compare_pdf(
+        self, conn: sqlite3.Connection, query: dict[str, list[str]]
+    ) -> None:
+        payload = self._compute_freight_compare_payload(conn, query)
+        q = payload["query"]
+        subtitle = (
+            f"Lane: {q['origin']} -> {q['destination']} | Mode: {q['mode']} | "
+            f"Cargo: {q['cargo_type']} ({q['weight_kg']:g} kg, {q['volume_cbm']:g} CBM) | Date: {q['shipping_date']}"
+        )
+        pdf_bytes = self._build_freight_comparison_pdf(
+            "RELAY360 Smart Freight Rates Comparison (USD)",
+            subtitle,
+            payload["warnings"],
+            payload["rates"],
+        )
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/pdf")
+        self.send_header("Content-Length", str(len(pdf_bytes)))
+        self.send_header("Content-Disposition", 'attachment; filename="relay360-freight-rate-comparison.pdf"')
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(pdf_bytes)
+
+    def _post_freight_compare_rate_sheet(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        rows_input = body.get("rows")
+        csv_text = str(body.get("csv_text", "")).strip()
+        parsed_rows: list[dict[str, Any]] = []
+
+        if isinstance(rows_input, list) and rows_input:
+            parsed_rows = [r for r in rows_input if isinstance(r, dict)]
+        elif csv_text:
+            reader = csv.DictReader(io.StringIO(csv_text))
+            parsed_rows = [dict(r) for r in reader]
+
+        if not parsed_rows:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "Provide non-empty rate sheet 'rows' JSON array or 'csv_text'.",
+            )
+            return
+
+        now = utc_now_iso()
+        inserted: list[dict[str, Any]] = []
+
+        def _opt_float(val: Any) -> Optional[float]:
+            if val is None or str(val).strip() == "":
+                return None
+            return float(val)
+
+        with conn:
+            for item in parsed_rows:
+                mode = str(item.get("mode", "")).strip().title()
+                provider_name = str(item.get("provider_name", "")).strip()
+                orig_country = str(item.get("origin_country", "")).strip() or "India"
+                orig_city = str(item.get("origin_city", "")).strip()
+                orig_port = str(item.get("origin_port", "")).strip()
+                dest_country = str(item.get("dest_country", "")).strip()
+                dest_city = str(item.get("dest_city", "")).strip()
+                dest_port = str(item.get("dest_port", "")).strip()
+                unit = str(item.get("unit", "20ft")).strip() or "20ft"
+                container_size = str(item.get("container_size", unit)).strip() or unit
+                rate_type = str(item.get("rate_type", "Estimated")).strip()
+                validity_note = str(item.get("validity_note", "2027-01-31")).strip() or "Verify"
+                source_name = str(item.get("source_name", f"Uploaded by {user['business_name']}")).strip()
+
+                if mode not in ALLOWED_FREIGHT_MODES or not provider_name or not dest_country:
+                    self._send_error_json(
+                        HTTPStatus.BAD_REQUEST,
+                        "Each row requires valid mode (Sea/Air/Rail/Truck), provider_name, and dest_country.",
+                    )
+                    return
+                if rate_type not in ALLOWED_RATE_TYPES:
+                    self._send_error_json(
+                        HTTPStatus.BAD_REQUEST,
+                        "rate_type must be Live, Estimated, or Quote Needed.",
+                    )
+                    return
+
+                try:
+                    rmin = _opt_float(item.get("rate_min_usd"))
+                    rmax = _opt_float(item.get("rate_max_usd")) or rmin
+                    fuel = _opt_float(item.get("fuel_charge_usd"))
+                    port = _opt_float(item.get("port_charge_usd"))
+                    handling = _opt_float(item.get("handling_charge_usd"))
+                    customs = _opt_float(item.get("customs_charge_usd"))
+                    insurance = _opt_float(item.get("insurance_usd"))
+                    tax = _opt_float(item.get("tax_usd"))
+                    tdays_raw = item.get("transit_days")
+                    tdays = int(tdays_raw) if tdays_raw is not None and str(tdays_raw).strip() != "" else None
+                except (TypeError, ValueError):
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Numeric rate/charge fields are invalid.")
+                    return
+
+                if rmin is None:
+                    rate_type = "Quote Needed"
+                    rate_label = "Quote needed"
+                elif rmax is not None and abs(rmax - rmin) > 0.01:
+                    rate_label = f"USD {rmin:,.2f}-{rmax:,.2f}"
+                else:
+                    rate_label = f"USD {rmin:,.2f}"
+
+                lane_label = f"{orig_country} ({orig_city or 'Any'}) to {dest_country} ({dest_city or 'Any'})"
+                cur = conn.execute(
+                    """
+                    INSERT INTO freight_rate_entries (
+                        entry_no, mode, origin_country, origin_city, origin_port,
+                        dest_country, dest_city, dest_port, lane_label, provider_name,
+                        unit, container_size, rate_min_usd, rate_max_usd, rate_label,
+                        rate_type, fuel_charge_usd, port_charge_usd, handling_charge_usd,
+                        customs_charge_usd, insurance_usd, tax_usd, surcharges_note,
+                        transit_days, validity_note, confidence_note, source_name,
+                        source_type, uploaded_by, created_at
+                    )
+                    VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Uploaded Rate Sheet', ?, ?)
+                    """,
+                    (
+                        mode, orig_country, orig_city, orig_port,
+                        dest_country, dest_city, dest_port, lane_label, provider_name,
+                        unit, container_size, rmin, rmax, rate_label,
+                        rate_type, fuel, port, handling, customs, insurance, tax,
+                        str(item.get("surcharges_note", "Itemized from uploaded rate sheet")).strip(),
+                        tdays, validity_note,
+                        str(item.get("confidence_note", "Verified uploaded provider sheet")).strip(),
+                        source_name, user["id"], now,
+                    ),
+                )
+                row = conn.execute("SELECT * FROM freight_rate_entries WHERE id = ?", (cur.lastrowid,)).fetchone()
+                inserted.append(_row_to_dict(row))
+
+        self._send_json(
+            HTTPStatus.CREATED,
+            {"inserted_count": len(inserted), "entries": inserted},
+        )
+
+    def _post_freight_compare_quote(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        provider_name = str(body.get("provider_name", "")).strip()
+        origin = str(body.get("origin", "")).strip()
+        destination = str(body.get("destination", "")).strip()
+        mode = str(body.get("mode", "Sea")).strip()
+        cargo_type = str(body.get("cargo_type", "General Cargo")).strip()
+        container_size = str(body.get("container_size", "")).strip()
+        shipping_date = str(body.get("shipping_date", "")).strip()
+        notes = str(body.get("notes", "")).strip()
+
+        if not provider_name or not origin or not destination:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "provider_name, origin, and destination are required to request a quote.",
+            )
+            return
+
+        # Match existing directory provider or fallback cleanly to an active forwarder/transporter id
+        prov = conn.execute(
+            "SELECT id, service FROM providers WHERE LOWER(name) LIKE ? ORDER BY id ASC LIMIT 1",
+            (f"%{provider_name.split('(')[0].strip().lower()}%",),
+        ).fetchone()
+        if not prov:
+            prov = conn.execute(
+                "SELECT id, service FROM providers WHERE category IN ('Freight Forwarder', 'Shipping Line', 'Transporter') ORDER BY id ASC LIMIT 1"
+            ).fetchone()
+        if not prov:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "No provider reference available in directory.")
+            return
+
+        full_notes = (
+            f"[{mode} · {container_size or 'Standard'} · {cargo_type} · Ship Date: {shipping_date or 'Flexible'}] {notes}"
+        ).strip()
+
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO quotation_requests (
+                    user_id, provider_id, provider_name, service, notes, status,
+                    pickup, destination, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?, ?)
+                """,
+                (
+                    user["id"],
+                    prov["id"],
+                    provider_name,
+                    f"{mode} Freight ({container_size or 'Standard'})",
+                    full_notes,
+                    origin,
+                    destination,
+                    utc_now_iso(),
+                ),
+            )
+            row = conn.execute("SELECT * FROM quotation_requests WHERE id = ?", (cur.lastrowid,)).fetchone()
+
+        self._send_json(HTTPStatus.CREATED, {"quotation": _row_to_dict(row)})
 
 
 class ReusableThreadingHTTPServer(ThreadingHTTPServer):

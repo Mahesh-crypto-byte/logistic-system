@@ -886,6 +886,41 @@ CREATE TABLE IF NOT EXISTS coco_notifications (
     created_at TEXT NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS freight_rate_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entry_no INTEGER,
+    mode TEXT NOT NULL,
+    origin_country TEXT NOT NULL,
+    origin_city TEXT NOT NULL DEFAULT '',
+    origin_port TEXT NOT NULL DEFAULT '',
+    dest_country TEXT NOT NULL,
+    dest_city TEXT NOT NULL DEFAULT '',
+    dest_port TEXT NOT NULL DEFAULT '',
+    lane_label TEXT NOT NULL,
+    provider_name TEXT NOT NULL,
+    unit TEXT NOT NULL,
+    container_size TEXT NOT NULL DEFAULT '',
+    rate_min_usd REAL,
+    rate_max_usd REAL,
+    rate_label TEXT NOT NULL,
+    rate_type TEXT NOT NULL DEFAULT 'Estimated' CHECK (rate_type IN ('Live', 'Estimated', 'Quote Needed')),
+    fuel_charge_usd REAL,
+    port_charge_usd REAL,
+    handling_charge_usd REAL,
+    customs_charge_usd REAL,
+    insurance_usd REAL,
+    tax_usd REAL,
+    surcharges_note TEXT NOT NULL DEFAULT 'Surcharges, customs, port charges & taxes extra/unconfirmed',
+    transit_days INTEGER,
+    validity_note TEXT NOT NULL DEFAULT 'Dec 2026',
+    confidence_note TEXT NOT NULL DEFAULT '',
+    source_name TEXT NOT NULL DEFAULT '',
+    source_type TEXT NOT NULL DEFAULT 'Published Rate Sheet',
+    uploaded_by INTEGER,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (uploaded_by) REFERENCES users (id) ON DELETE SET NULL
+);
 """
 
 
@@ -902,6 +937,7 @@ def init_db(db_path: Optional[Path] = None) -> None:
             _seed_routerescue_demo(conn)
             _seed_complaints_demo(conn)
             _seed_coco_demo(conn)
+            _seed_freight_rate_sheet(conn)
             ensure_telemetry_for_shipments(conn)
             ensure_tracking_for_shipments(conn)
     finally:
@@ -2503,3 +2539,90 @@ def _seed_coco_demo(conn: sqlite3.Connection) -> None:
                 (uid, "Task Assignment", "Handover Pending: COCO-2026-102", "Assigned to Priya Deshmukh — awaiting schedule approval.", now_iso),
             ],
         )
+
+
+def _seed_freight_rate_sheet(conn: sqlite3.Connection) -> None:
+    """Idempotently seed all 50 published indicative rate entries from the 13 Dec 2026 PDF sheet."""
+    if conn.execute("SELECT COUNT(*) FROM freight_rate_entries").fetchone()[0] > 0:
+        return
+
+    now_iso = utc_now_iso()
+    # Tuple format:
+    # (entry_no, mode, orig_c, orig_city, orig_port, dest_c, dest_city, dest_port,
+    #  lane_label, provider_name, unit, container_size, min_usd, max_usd, rate_label,
+    #  rate_type, transit_days, validity_note, confidence_note, surcharges_note, source_name)
+    extra_note = "Surcharges, customs, port charges & taxes extra or unconfirmed"
+    toll_note = "Toll included; customs/loading/taxes extra if applicable"
+    entries = [
+        (1, "Sea", "India", "Mumbai", "JNPT / Nhava Sheva", "UAE", "Dubai", "Jebel Ali", "India to Dubai", "Onslog Sea Guide", "20ft", "20ft", 1299.0, 2706.0, "USD 1,299-2,706", "Estimated", 7, "Dec 2026", "May not include war surcharges (Hormuz crisis); verify", extra_note, "Source 1: Onslog India-UAE Sea Guide (2026)"),
+        (2, "Sea", "India", "Mumbai", "JNPT / Nhava Sheva", "UAE", "Dubai", "Jebel Ali", "India to Dubai", "Onslog Sea Guide", "40ft", "40ft", 1948.0, 3788.0, "USD 1,948-3,788", "Estimated", 7, "Dec 2026", "May not include war surcharges (Hormuz crisis); verify", extra_note, "Source 1: Onslog India-UAE Sea Guide (2026)"),
+        (3, "Air", "India", "Mumbai", "BOM", "UAE", "Dubai", "DXB", "India to Dubai", "International Shipping Cargo", "per kg", "per kg", 0.87, 1.62, "USD 0.87-1.62", "Estimated", 2, "Oct 2026", "Other sites quote far higher", extra_note, "Source 3: International Shipping Cargo (Oct 2026)"),
+        (4, "Sea", "UAE", "Dubai", "Jebel Ali", "India", "Mumbai", "JNPT / Nhava Sheva", "Dubai to India", "Vortex Shipping", "20ft", "20ft", 550.0, 550.0, "USD 550", "Estimated", 8, "Sep 2026 (Verify)", "LOW CONFIDENCE in current Hormuz crisis", extra_note, "Source 2: Vortex Shipping Dubai-India (Sep 2026)"),
+        (5, "Sea", "UAE", "Dubai", "Jebel Ali", "India", "Mumbai", "JNPT / Nhava Sheva", "Dubai to India", "Vortex Shipping", "40ft", "40ft", 850.0, 850.0, "USD 850", "Estimated", 8, "Sep 2026 (Verify)", "LOW CONFIDENCE in current Hormuz crisis", extra_note, "Source 2: Vortex Shipping Dubai-India (Sep 2026)"),
+        (6, "Air", "UAE", "Dubai", "DXB", "India", "Mumbai", "BOM", "Dubai to India", "Air Freight Desk", "per kg", "per kg", None, None, "Quote needed", "Quote Needed", 2, "Verify with carrier", "No usable published rate found", extra_note, "Published Sheet Row #6"),
+
+        (7, "Sea", "India", "Mumbai", "JNPT / Mundra", "USA", "New York / Newark", "USNYC", "India to USA", "Suaid Global Ocean", "20ft", "20ft", 2000.0, 3500.0, "USD 2,000-3,500", "Estimated", 28, "Dec 2026", "Planning range, port to port", extra_note, "Source 4: Suaid Global Ocean Rates (Dec 2026)"),
+        (8, "Sea", "India", "Mumbai", "JNPT / Mundra", "USA", "New York / Newark", "USNYC", "India to USA", "Warp / Suaid Global (40HC Live Range)", "40ft", "40ft / 40HC", 3000.0, 5500.0, "USD 3,000-5,500 (40HC live: 6,573-13,509)", "Estimated", 27, "Dec 2026", "Planning 3,000-5,500; 40HC live quote range 6,573-13,509 (src 5)", extra_note, "Sources 4 & 5: Suaid Global & Warp (Dec 2026)"),
+        (9, "Air", "India", "Delhi / Mumbai", "DEL / BOM", "USA", "New York", "JFK", "India to USA", "GoFreight Air Guide", "per kg", "per kg", 4.50, 8.50, "USD 4.50-8.50", "Estimated", 4, "Dec 2026", "General cargo", extra_note, "Source 6: GoFreight India-USA Guide (2026)"),
+        (10, "Sea", "USA", "Newark / NY", "USNYC", "India", "Mumbai", "JNPT / Nhava Sheva", "USA to India", "ExFreight Sea", "20ft", "20ft", 1800.0, 3500.0, "USD 1,800-3,500", "Estimated", 29, "Dec 2026", "Port to port", extra_note, "Source 7: ExFreight USA-India (2026)"),
+        (11, "Sea", "USA", "Newark", "USNYC", "India", "Mumbai", "JNPT / Nhava Sheva", "USA to India", "Warp / ExFreight (40HC Newark)", "40ft", "40ft / 40HC", 2500.0, 5000.0, "USD 2,500-5,000 (40HC: 2,021-3,312)", "Estimated", 28, "Dec 2026", "40HC Newark quote 2,021-3,312 (src 8)", extra_note, "Sources 7 & 8: ExFreight & Warp (Dec 2026)"),
+        (12, "Air", "USA", "New York", "JFK", "India", "Mumbai / Delhi", "BOM / DEL", "USA to India", "ExFreight Air", "per kg", "per kg", 4.00, 8.00, "USD 4.00-8.00", "Estimated", 4, "Dec 2026", "General cargo", extra_note, "Source 7: ExFreight USA-India (2026)"),
+
+        (13, "Sea", "India", "Chennai / Mumbai", "INMAA / JNPT", "Australia", "Sydney / Melbourne", "AUSYD / AUMEL", "India to Australia", "Globy Indicative Offers", "20ft", "20ft", 1500.0, 2983.0, "USD 1,500-2,983", "Estimated", 21, "Nov-Dec 2026", "Listed offers; size split not clear", extra_note, "Source 9: Globy India-Australia (Nov-Dec 2026)"),
+        (14, "Sea", "India", "Chennai / Mumbai", "INMAA / JNPT", "Australia", "Sydney / Melbourne", "AUSYD / AUMEL", "India to Australia", "Globy Indicative Offers", "40ft", "40ft", 1500.0, 2983.0, "USD 1,500-2,983", "Estimated", 21, "Nov-Dec 2026", "Listed offers; size split not clear", extra_note, "Source 9: Globy India-Australia (Nov-Dec 2026)"),
+        (15, "Air", "India", "Mumbai / Bengaluru", "BOM / BLR", "Australia", "Sydney / Melbourne", "SYD / MEL", "India to Australia", "International Shipping Cargo", "per kg", "per kg", 4.87, 10.28, "USD 4.87-10.28", "Estimated", 3, "Dec 2026", "Indicative air freight", extra_note, "Source 10: International Shipping Cargo (2026)"),
+        (16, "Sea", "Australia", "Sydney / Melbourne", "AUSYD / AUMEL", "India", "Chennai", "INMAA", "Australia to India", "CMA CGM (Sample Offer)", "20ft", "20ft", 1404.0, 1404.0, "USD 1,404", "Estimated", 19, "Nov-Dec 2026", "CMA CGM, Sydney/Melbourne to Chennai", extra_note, "Source 11: Globy Australia-India (Nov-Dec 2026)"),
+        (17, "Sea", "Australia", "Sydney / Melbourne", "AUSYD / AUMEL", "India", "Chennai", "INMAA", "Australia to India", "Globy Sample Offers", "40ft", "40ft", 1250.0, 1408.0, "USD 1,250-1,408", "Estimated", 19, "Nov-Dec 2026", "Sample offers", extra_note, "Source 11: Globy Australia-India (Nov-Dec 2026)"),
+        (18, "Air", "Australia", "Sydney", "SYD", "India", "Chennai / Mumbai", "MAA / BOM", "Australia to India", "Air Freight Desk", "per kg", "per kg", None, None, "Quote needed", "Quote Needed", 3, "Verify with carrier", "No usable published rate found", extra_note, "Published Sheet Row #18"),
+
+        (19, "Sea", "India", "Mumbai / Chennai", "JNPT / INMAA", "Japan", "Tokyo / Osaka", "JPTYO / JPOSA", "India to Japan", "ONE / Hapag / CMA CGM (Expired)", "20ft", "20ft", 345.0, 859.0, "USD 345-859", "Estimated", 18, "Oct 2026 (Expired)", "ONE/Hapag/CMA CGM; expired Oct offers — verify", extra_note, "Source 12: Globy India-Japan (Oct 2026, expired)"),
+        (20, "Sea", "India", "Mumbai / Chennai", "JNPT / INMAA", "Japan", "Tokyo / Osaka", "JPTYO / JPOSA", "India to Japan", "Ocean Carrier Desk", "40ft", "40ft", None, None, "Quote needed", "Quote Needed", 18, "Verify with carrier", "No usable published rate found", extra_note, "Published Sheet Row #20"),
+        (21, "Air", "India", "Mumbai / Bengaluru", "BOM / BLR", "Japan", "Tokyo", "NRT", "India to Japan", "Air Freight Desk", "per kg", "per kg", None, None, "Quote needed", "Quote Needed", 3, "Verify with carrier", "No usable published rate found", extra_note, "Published Sheet Row #21"),
+        (22, "Sea", "Japan", "Tokyo / Osaka", "JPTYO / JPOSA", "India", "Chennai / Mumbai", "INMAA / JNPT", "Japan to India", "Ocean Carrier Desk", "20ft", "20ft", None, None, "Quote needed", "Quote Needed", 18, "Verify with carrier", "No usable published rate found", extra_note, "Published Sheet Row #22"),
+        (23, "Sea", "Japan", "Tokyo / Osaka", "JPTYO / JPOSA", "India", "Chennai / Mumbai", "INMAA / JNPT", "Japan to India", "Ocean Carrier Desk", "40ft", "40ft", None, None, "Quote needed", "Quote Needed", 18, "Verify with carrier", "No usable published rate found", extra_note, "Published Sheet Row #23"),
+        (24, "Air", "Japan", "Tokyo / Osaka", "NRT / KIX", "India", "Bengaluru", "BLR", "Japan to India", "Sea Air Cargo Systems", "per kg", "per kg", 3.79, 6.49, "USD 3.79-6.49", "Estimated", 3, "Mid 2026 (Verify)", "Tokyo/Osaka to Bengaluru", extra_note, "Source 13: Sea Air Cargo Systems (Mid 2026)"),
+
+        (25, "Sea", "India", "Mumbai / Chennai", "JNPT / INMAA", "China", "Shanghai / Ningbo", "CNSHA / CNNGB", "India to China", "Ocean Carrier Desk", "20ft", "20ft", None, None, "Quote needed", "Quote Needed", 14, "Verify with carrier", "No usable published rate found", extra_note, "Published Sheet Row #25"),
+        (26, "Sea", "India", "Mumbai / Chennai", "JNPT / INMAA", "China", "Shanghai / Ningbo", "CNSHA / CNNGB", "India to China", "Ocean Carrier Desk", "40ft", "40ft", None, None, "Quote needed", "Quote Needed", 14, "Verify with carrier", "No usable published rate found", extra_note, "Published Sheet Row #26"),
+        (27, "Air", "India", "Mumbai / Delhi", "BOM / DEL", "China", "Shanghai", "PVG", "India to China", "Air Freight Desk", "per kg", "per kg", None, None, "Quote needed", "Quote Needed", 3, "Verify with carrier", "No usable published rate found", extra_note, "Published Sheet Row #27"),
+        (28, "Sea", "China", "Shanghai", "CNSHA", "India", "Mumbai", "JNPT / Nhava Sheva", "China to India", "SINO Shipping / Loadstar", "20ft", "20ft", 2250.0, 2250.0, "USD 2,250", "Estimated", 15, "Dec 2026", "Another source: about USD 3,700 in Sep (src 15)", extra_note, "Sources 14 & 15: SINO Shipping & Loadstar"),
+        (29, "Sea", "China", "Shanghai", "CNSHA", "India", "Mumbai", "Nhava Sheva", "China to India", "Loadstar Spot", "40ft", "40ft", 3850.0, 3850.0, "USD 3,850", "Estimated", 15, "28 Sep 2026 (Verify)", "Shanghai to Nhava Sheva, 28 Sep spot", extra_note, "Source 15: Loadstar via Sourcing Center"),
+        (30, "Air", "China", "Shanghai", "PVG", "India", "Mumbai / Delhi", "BOM / DEL", "China to India", "SINO Shipping Air", "per kg", "per kg", 6.80, 6.80, "USD 6.80", "Estimated", 3, "Dec 2026", "Published average rate per kg", extra_note, "Source 14: SINO Shipping (Dec 2026)"),
+
+        (31, "Sea", "UK", "London Gateway / Felixstowe", "GBFXT", "India", "Mumbai", "JNPT / Nhava Sheva", "UK to India", "Hapag-Lloyd (Globy Old Listing)", "20ft", "20ft", 487.0, 680.0, "USD 487-680", "Estimated", 23, "Old Indicative (Verify)", "Hapag-Lloyd listing; old indicative, verify", extra_note, "Source 16: Globy UK-India"),
+        (32, "Sea", "UK", "London Gateway", "GBFXT", "India", "Mumbai", "JNPT", "UK to India", "Ocean Carrier Desk", "40ft", "40ft", None, None, "Quote needed", "Quote Needed", 23, "Verify with carrier", "No usable published rate found", extra_note, "Published Sheet Row #32"),
+        (33, "Air", "UK", "London", "LHR", "India", "Mumbai / Delhi", "BOM / DEL", "UK to India", "Air Freight Desk", "per kg", "per kg", None, None, "Quote needed", "Quote Needed", 2, "Verify with carrier", "No usable published rate found", extra_note, "Published Sheet Row #33"),
+        (34, "Sea", "France", "Le Havre", "FRLEH", "India", "Mumbai", "JNPT", "France to India", "Deliv France-India", "20ft", "20ft", 2100.0, 4600.0, "USD 2,100-4,600", "Estimated", 24, "Late 2025 (Verify)", "Household goods estimate", extra_note, "Source 17: Deliv France-India"),
+        (35, "Sea", "France", "Le Havre", "FRLEH", "India", "Mumbai", "JNPT", "France to India", "Deliv France-India", "40ft", "40ft", 3700.0, 6900.0, "USD 3,700-6,900", "Estimated", 24, "Late 2025 (Verify)", "Household goods estimate", extra_note, "Source 17: Deliv France-India"),
+        (36, "Air", "France", "Paris", "CDG", "India", "Mumbai / Delhi", "BOM / DEL", "France to India", "Air Freight Desk", "per kg", "per kg", None, None, "Quote needed", "Quote Needed", 2, "Verify with carrier", "No usable published rate found", extra_note, "Published Sheet Row #36"),
+        (37, "Sea", "India", "Mumbai", "JNPT", "USA", "New York", "USNYC", "India to USA", "Suaid Global LCL", "LCL per CBM", "LCL", 85.0, 160.0, "USD 85-160", "Estimated", 30, "Dec 2026", "Port to port LCL per CBM", extra_note, "Source 4: Suaid Global Ocean Rates (Dec 2026)"),
+
+        (38, "Truck", "India", "Domestic Pan-India", "Local Hub", "India", "Domestic Pan-India", "Port / City", "India domestic: Tata Ace / pickup", "TruckGuru Rate Card", "per km", "Tata Ace / pickup", 0.28, 0.31, "USD 0.28-0.31/km", "Estimated", 1, "Oct 2026", "Domestic India leg rate card (INR @ 92.4)", toll_note, "Source 18: TruckGuru Rate Card (Oct 2026)"),
+        (39, "Truck", "India", "Domestic Pan-India", "Local Hub", "India", "Domestic Pan-India", "Port / City", "India domestic: 14ft (3.5 t)", "TruckGuru Rate Card", "per km", "14ft (3.5 t)", 0.34, 0.38, "USD 0.34-0.38/km", "Estimated", 2, "Oct 2026", "Domestic India leg rate card", toll_note, "Source 18: TruckGuru Rate Card (Oct 2026)"),
+        (40, "Truck", "India", "Domestic Pan-India", "Local Hub", "India", "Domestic Pan-India", "Port / City", "India domestic: 17ft (5 t)", "TruckGuru Rate Card", "per km", "17ft (5 t)", 0.37, 0.40, "USD 0.37-0.40/km", "Estimated", 2, "Oct 2026", "Domestic India leg rate card", toll_note, "Source 18: TruckGuru Rate Card (Oct 2026)"),
+        (41, "Truck", "India", "Domestic Pan-India", "Local Hub", "India", "Domestic Pan-India", "Port / City", "India domestic: 19ft (7 t)", "TruckGuru Rate Card", "per km", "19ft (7 t)", 0.40, 0.44, "USD 0.40-0.44/km", "Estimated", 2, "Oct 2026", "Domestic India leg rate card", toll_note, "Source 18: TruckGuru Rate Card (Oct 2026)"),
+        (42, "Truck", "India", "Domestic Pan-India", "Local Hub", "India", "Domestic Pan-India", "Port / City", "India domestic: 20ft container (6.5 t)", "TruckGuru Rate Card", "per km", "20ft", 0.44, 0.49, "USD 0.44-0.49/km", "Estimated", 2, "Oct 2026", "Domestic India leg rate card", toll_note, "Source 18: TruckGuru Rate Card (Oct 2026)"),
+        (43, "Truck", "India", "Domestic Pan-India", "Local Hub", "India", "Domestic Pan-India", "Port / City", "India domestic: 32ft container (7-8 t)", "TruckGuru Rate Card", "per km", "32ft", 0.60, 0.63, "USD 0.60-0.63/km", "Estimated", 2, "Oct 2026", "Domestic India leg rate card", toll_note, "Source 18: TruckGuru Rate Card (Oct 2026)"),
+        (44, "Truck", "India", "Domestic Pan-India", "Local Hub", "India", "Domestic Pan-India", "Port / City", "India domestic: 32ft container (16 t)", "TruckGuru Rate Card", "per km", "32ft Heavy", 0.84, 0.92, "USD 0.84-0.92/km", "Estimated", 2, "Oct 2026", "Domestic India leg rate card", toll_note, "Source 18: TruckGuru Rate Card (Oct 2026)"),
+        (45, "Truck", "India", "Mumbai", "Mumbai Hub", "India", "Delhi", "Delhi ICD", "Mumbai to Delhi, 14ft", "TruckGuru Freight Index", "per trip", "14ft", 503.0, 547.0, "USD 503-547", "Estimated", 3, "5 Dec 2026", "Toll included", "Toll included; loading/taxes extra", "Source 19: TruckGuru Freight Index (5 Dec 2026)"),
+        (46, "Truck", "India", "Mumbai", "Mumbai Hub", "India", "Delhi", "Delhi ICD", "Mumbai to Delhi, 20ft container", "TruckGuru Freight Index", "per trip", "20ft", 647.0, 703.0, "USD 647-703", "Estimated", 3, "5 Dec 2026", "Toll included", "Toll included; loading/taxes extra", "Source 19: TruckGuru Freight Index (5 Dec 2026)"),
+        (47, "Truck", "India", "Chennai", "Chennai Port", "India", "Hyderabad", "Hyderabad ICD", "Chennai to Hyderabad, 20ft cont.", "TruckGuru Cost Per Tonne", "per trip", "20ft", 279.0, 307.0, "USD 279-307", "Estimated", 2, "Dec 2026", "6 t load, toll included", "Toll included; loading/taxes extra", "Source 20: TruckGuru Cost Per Tonne (2026)"),
+
+        (48, "Rail", "India", "Domestic Rail", "Rail Siding", "India", "Domestic Rail", "ICD Terminal", "India: bulk cement tank container", "Indian Rail Bulk Rate", "per gross t-km", "Tank Container", 0.0092, 0.0092, "USD 0.0092/t-km", "Estimated", 3, "Early 2026", "Special commodity rate", extra_note, "Source 21: Construction World (Early 2026)"),
+        (49, "Rail", "India", "Domestic Rail", "ICD / Port", "India", "Domestic Rail", "JNPT / Mundra ICD", "India: CONCOR export-import", "CONCOR EXIM Rail", "per TEU", "20ft", 292.0, 292.0, "USD 292", "Estimated", 3, "2026", "Average revenue, NOT a tariff (domestic port leg)", extra_note, "Source 22: CONCOR Q2 Earnings Summary"),
+        (50, "Rail", "India", "Domestic Rail", "ICD Terminal", "India", "Domestic Rail", "ICD Terminal", "India: CONCOR domestic", "CONCOR Domestic Rail", "per TEU", "20ft", 617.0, 628.0, "USD 617-628", "Estimated", 4, "2026", "Average revenue, NOT a tariff (domestic leg)", extra_note, "Source 22: CONCOR Q2 Earnings Summary"),
+    ]
+
+    conn.executemany(
+        """
+        INSERT INTO freight_rate_entries (
+            entry_no, mode, origin_country, origin_city, origin_port,
+            dest_country, dest_city, dest_port, lane_label, provider_name,
+            unit, container_size, rate_min_usd, rate_max_usd, rate_label,
+            rate_type, transit_days, validity_note, confidence_note,
+            surcharges_note, source_name, source_type, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Published Rate Sheet', ?)
+        """,
+        [(*row, now_iso) for row in entries],
+    )

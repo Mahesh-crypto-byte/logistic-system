@@ -225,6 +225,12 @@
                 <span class="nav-tag" style="background:rgba(57,214,192,0.18); color:#39d6c0;">MAP</span>
             </button>
 
+            <button type="button" class="nav-btn" data-page="ratecompare" onclick="showPage('ratecompare', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+                RATE COMPARE
+                <span class="nav-tag" style="background:rgba(57,214,192,0.18); color:#39d6c0;">USD</span>
+            </button>
+
             <button type="button" class="nav-btn" data-page="coco" onclick="showPage('coco', this)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M9 11l3 3L22 4"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.78 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.73 0-1.25.4-1.51 1z"/></svg>
                 CO&amp;CO
@@ -535,6 +541,16 @@
                                 </div>
                             </button>
 
+                            <button type="button" class="module-tile" onclick="navigateToPage('ratecompare')">
+                                <div class="module-tile-icon" aria-hidden="true">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+                                </div>
+                                <div>
+                                    <strong>SMART FREIGHT RATES COMPARISON</strong>
+                                    <span>Compare published &amp; uploaded Sea, Air, Rail &amp; Truck rates in USD, export PDF &amp; request quotes.</span>
+                                </div>
+                            </button>
+
                             <button type="button" class="module-tile coco-tile" onclick="navigateToPage('coco')">
                                 <div class="module-tile-icon" aria-hidden="true">
                                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -823,6 +839,180 @@
                     <div id="rpHistoryList"></div>
                 </div>
 
+            </section>
+
+            <!-- ================= SMART FREIGHT RATES COMPARISON ================= -->
+            <section id="ratecompare" class="page-section hidden">
+                <div class="page-hero">
+                    <div>
+                        <h1>Smart Freight Rates Comparison (USD)</h1>
+                        <p>Compare Sea, Air, Rail &amp; Truck freight rates side by side using real published rate sheets and uploaded carrier tariffs. Missing carrier quotes appear honestly as Request Quote.</p>
+                    </div>
+                    <div class="hero-actions">
+                        <button type="button" class="btn btn-secondary" onclick="toggleRateSheetUploadCard()">+ Upload Rate Sheet</button>
+                        <button type="button" class="btn btn-primary" onclick="downloadFreightComparisonPdf()">Download PDF</button>
+                    </div>
+                </div>
+
+                <!-- Upload Rate Sheet Card -->
+                <div id="fcUploadCard" class="section-card hidden" style="margin-bottom:18px;">
+                    <div class="card-header">
+                        <div>
+                            <h3>Upload Provider Rate Sheet (CSV or JSON)</h3>
+                            <p class="card-subtitle">Ingest live or estimated provider quotes with itemized fuel, port, handling, customs, insurance &amp; taxes</p>
+                        </div>
+                        <div style="display:flex; gap:8px;">
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="fillSampleRateSheet()">Load Sample CSV</button>
+                            <button type="button" class="btn btn-ghost btn-sm" onclick="toggleRateSheetUploadCard()">Close</button>
+                        </div>
+                    </div>
+                    <form id="fcUploadForm" class="grid-form" onsubmit="uploadFreightRateSheet(event)">
+                        <div class="field-group full-span">
+                            <label for="fcUploadFile">Select CSV File (optional)</label>
+                            <input type="file" id="fcUploadFile" accept=".csv,.txt" onchange="loadRateSheetFile(this)">
+                        </div>
+                        <div class="field-group full-span">
+                            <label for="fcUploadCsv">CSV Rate Sheet Content</label>
+                            <textarea id="fcUploadCsv" rows="4" class="control-input mono" style="font-size:12px;" placeholder="provider_name,mode,origin_country,origin_city,dest_country,dest_city,container_size,unit,rate_min_usd,rate_max_usd,rate_type,fuel_charge_usd,port_charge_usd,handling_charge_usd,customs_charge_usd,insurance_usd,tax_usd,transit_days,validity_note"></textarea>
+                        </div>
+                        <div class="full-span">
+                            <button type="submit" class="btn btn-primary">Import Rate Sheet Entries</button>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- Query Builder -->
+                <div class="section-card" style="margin-bottom:18px;">
+                    <div class="card-header">
+                        <div>
+                            <h3>Lane, Cargo &amp; Schedule Parameters</h3>
+                            <p class="card-subtitle">Enter origin &amp; destination details, transport mode, cargo specs, and shipping date</p>
+                        </div>
+                        <div class="rp-presets" role="group" aria-label="Published lane presets">
+                            <button type="button" class="filter-pill" onclick="applyComparePreset('India', 'Mumbai', 'JNPT', 'UAE', 'Dubai', 'Jebel Ali', 'Sea')">India → Dubai</button>
+                            <button type="button" class="filter-pill" onclick="applyComparePreset('India', 'Mumbai', 'JNPT', 'USA', 'New York', 'USNYC', 'Sea')">India → USA</button>
+                            <button type="button" class="filter-pill" onclick="applyComparePreset('India', 'Chennai', 'INMAA', 'Australia', 'Sydney', 'AUSYD', 'Sea')">India → Australia</button>
+                            <button type="button" class="filter-pill" onclick="applyComparePreset('China', 'Shanghai', 'CNSHA', 'India', 'Mumbai', 'JNPT', 'Sea')">China → India</button>
+                            <button type="button" class="filter-pill" onclick="applyComparePreset('India', 'Mumbai', 'Mumbai Hub', 'India', 'Delhi', 'Delhi ICD', 'Truck')">Mumbai → Delhi (Truck)</button>
+                            <button type="button" class="filter-pill" onclick="applyComparePreset('', '', '', '', '', '', 'all')">All 50+ Lanes</button>
+                        </div>
+                    </div>
+
+                    <form id="freightCompareForm" class="grid-form" onsubmit="loadFreightComparison(event)">
+                        <div class="field-group">
+                            <label for="fcOrigCountry">Origin Country</label>
+                            <input type="text" id="fcOrigCountry" value="India" placeholder="India / USA / China / UAE">
+                        </div>
+                        <div class="field-group">
+                            <label for="fcOrigCity">Origin City</label>
+                            <input type="text" id="fcOrigCity" placeholder="Mumbai / Chennai / Shanghai">
+                        </div>
+                        <div class="field-group">
+                            <label for="fcOrigPort">Origin Port / Hub</label>
+                            <input type="text" id="fcOrigPort" placeholder="JNPT / BOM / INMAA">
+                        </div>
+                        <div class="field-group">
+                            <label for="fcDestCountry">Destination Country</label>
+                            <input type="text" id="fcDestCountry" value="USA" placeholder="USA / UAE / Australia / India">
+                        </div>
+                        <div class="field-group">
+                            <label for="fcDestCity">Destination City</label>
+                            <input type="text" id="fcDestCity" placeholder="New York / Dubai / Delhi">
+                        </div>
+                        <div class="field-group">
+                            <label for="fcDestPort">Destination Port / Hub</label>
+                            <input type="text" id="fcDestPort" placeholder="USNYC / Jebel Ali / JFK">
+                        </div>
+                        <div class="field-group">
+                            <label for="fcMode">Transport Mode</label>
+                            <select id="fcMode" onchange="loadFreightComparison()">
+                                <option value="all">All Modes (Sea, Air, Rail, Truck)</option>
+                                <option value="Sea">Sea</option>
+                                <option value="Air">Air</option>
+                                <option value="Rail">Rail</option>
+                                <option value="Truck">Truck</option>
+                            </select>
+                        </div>
+                        <div class="field-group">
+                            <label for="fcCargoType">Cargo Type</label>
+                            <select id="fcCargoType">
+                                <option value="General Cargo">General Cargo</option>
+                                <option value="Electronics">Electronics</option>
+                                <option value="Automotive / Machinery">Automotive / Machinery</option>
+                                <option value="Textiles">Textiles</option>
+                                <option value="Food / Refrigerated">Food / Refrigerated</option>
+                                <option value="Household Goods">Household Goods</option>
+                                <option value="Bulk Cement">Bulk Cement</option>
+                            </select>
+                        </div>
+                        <div class="field-group">
+                            <label for="fcContainerSize">Container / Vehicle Size</label>
+                            <select id="fcContainerSize" onchange="loadFreightComparison()">
+                                <option value="all">All Sizes</option>
+                                <option value="20ft">20ft Container</option>
+                                <option value="40ft">40ft Container</option>
+                                <option value="40HC">40HC Container</option>
+                                <option value="LCL">LCL (Per CBM)</option>
+                                <option value="per kg">Air (Per kg)</option>
+                                <option value="14ft">14ft Truck</option>
+                                <option value="17ft">17ft Truck</option>
+                                <option value="19ft">19ft Truck</option>
+                                <option value="32ft">32ft Container Truck</option>
+                                <option value="Tata Ace">Tata Ace / Pickup</option>
+                            </select>
+                        </div>
+                        <div class="field-group">
+                            <label for="fcWeightKg">Weight (kg)</label>
+                            <input type="number" id="fcWeightKg" value="500" min="1" step="10">
+                        </div>
+                        <div class="field-group">
+                            <label for="fcVolumeCbm">Volume (CBM)</label>
+                            <input type="number" id="fcVolumeCbm" value="5" min="0.5" step="0.5">
+                        </div>
+                        <div class="field-group">
+                            <label for="fcShippingDate">Shipping Date</label>
+                            <input type="date" id="fcShippingDate" value="2026-12-20">
+                        </div>
+                        <div class="full-span">
+                            <button type="submit" class="btn btn-primary btn-full">Compare Freight Rates</button>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- Corridor Warnings (Dubai / Hormuz / International Rail-Truck / Sheet Disclaimer) -->
+                <div id="fcWarningsBox" style="margin-bottom:16px;"></div>
+
+                <!-- Side-by-Side Highlight Cards (Cheapest & Fastest) -->
+                <div id="fcHighlightsRow" class="fc-highlights-grid" style="margin-bottom:18px;"></div>
+
+                <!-- Sort, Filter & Comparison Table -->
+                <div class="section-card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Provider Comparison Matrix</h3>
+                            <p id="fcSummaryLine" class="card-subtitle">Comparing published indicative rates and uploaded rate sheets (USD 1 = ₹92.4)</p>
+                        </div>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                            <select id="fcSort" class="rr-compact-select" onchange="loadFreightComparison()" aria-label="Sort rates">
+                                <option value="price_asc">Sort: Lowest Price First</option>
+                                <option value="price_desc">Sort: Highest Price First</option>
+                                <option value="speed_asc">Sort: Fastest Transit First</option>
+                            </select>
+                            <select id="fcRateFilter" class="rr-compact-select" onchange="loadFreightComparison()" aria-label="Filter rate availability">
+                                <option value="all">Show All (incl. Request Quote)</option>
+                                <option value="priced">Priced Offers Only</option>
+                                <option value="Live">Live Rates Only</option>
+                                <option value="Estimated">Estimated Only</option>
+                                <option value="Quote Needed">Request Quote Only</option>
+                            </select>
+                            <label style="display:flex; align-items:center; gap:5px; font-size:12px; cursor:pointer;">
+                                <input type="checkbox" id="fcIncludeCarriers" checked onchange="loadFreightComparison()">
+                                Include Unquoted Lines/Airlines
+                            </label>
+                        </div>
+                    </div>
+                    <div id="fcComparisonTableWrap"></div>
+                </div>
             </section>
 
             <!-- ================= CONNECT ================= -->

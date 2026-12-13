@@ -1667,6 +1667,91 @@ class Relay360IntegrationTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(na["readAll"])
 
+    def test_17_smart_freight_rate_comparison_sheets_pdf_and_quotes(self) -> None:
+        client = _TestClient()
+        status, _ = client.request(
+            "POST",
+            "/api/auth/login",
+            {"email": "demo@relay360.in", "password": "Relay360@123"},
+        )
+        self.assertEqual(status, 200)
+
+        # 1. All 50 published sheet entries present & honest Estimated/Quote Needed labels
+        status, all_res = client.request("GET", "/api/freight-compare/rates?mode=all&include_carriers=0")
+        self.assertEqual(status, 200)
+        self.assertGreaterEqual(len(all_res["rates"]), 50)
+        self.assertEqual(all_res["usd_inr_rate"], 92.4)
+        self.assertTrue(any(r["rate_type"] == "Quote Needed" and r["freight_display"] == "Request Quote" for r in all_res["rates"]))
+
+        # 2. India -> Dubai triggers DUBAI WARNING + Sea/Air comparison with Cheapest/Fastest
+        status, dubai_res = client.request(
+            "GET",
+            "/api/freight-compare/rates?origin_country=India&dest_country=UAE&dest_city=Dubai&mode=Sea&include_carriers=1",
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(any("DUBAI WARNING" in w for w in dubai_res["warnings"]))
+        self.assertIsNotNone(dubai_res["cheapest_id"])
+        self.assertTrue(any(r["is_cheapest"] for r in dubai_res["rates"]))
+        self.assertTrue(any(r["provider_name"] == "Maersk" and r["total_display"] == "Request Quote" for r in dubai_res["rates"]))
+
+        # 3. International Rail/Truck lane warning
+        status, rail_res = client.request(
+            "GET",
+            "/api/freight-compare/rates?origin_country=India&dest_country=USA&mode=Rail",
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(any("INTERNATIONAL RAIL/TRUCK" in w for w in rail_res["warnings"]))
+
+        # 4. Upload CSV rate sheet with Live itemized charges & verify Total Cost USD calculation
+        csv_text = (
+            "provider_name,mode,origin_country,origin_city,dest_country,dest_city,container_size,unit,rate_min_usd,rate_max_usd,rate_type,fuel_charge_usd,port_charge_usd,handling_charge_usd,customs_charge_usd,insurance_usd,tax_usd,transit_days,validity_note\n"
+            "Maersk Spot Direct API,Sea,India,Mumbai,USA,New York,20ft,20ft,2100,2100,Live,150,200,75,100,40,35,24,2026-12-31\n"
+        )
+        status, up_res = client.request(
+            "POST",
+            "/api/freight-compare/rate-sheets",
+            {"csv_text": csv_text},
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(up_res["inserted_count"], 1)
+
+        status, usa_res = client.request(
+            "GET",
+            "/api/freight-compare/rates?origin_country=India&dest_country=USA&mode=Sea&rate_filter=Live&sort=speed_asc",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(usa_res["rates"]), 1)
+        live_row = usa_res["rates"][0]
+        self.assertEqual(live_row["rate_type"], "Live")
+        self.assertEqual(live_row["total_min_usd"], 2700.0)
+        self.assertIn("Fuel $150", live_row["fuel_port_handling_customs"])
+        self.assertIn("Ins $40", live_row["insurance_and_taxes"])
+
+        # 5. "Get Quote" button persists a real quotation request
+        status, q_res = client.request(
+            "POST",
+            "/api/freight-compare/quote",
+            {
+                "provider_name": "CMA CGM",
+                "origin": "Sydney, Australia",
+                "destination": "Chennai, India",
+                "mode": "Sea",
+                "cargo_type": "Automotive / Machinery",
+                "container_size": "20ft",
+                "shipping_date": "2026-12-22",
+            },
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(q_res["quotation"]["provider_name"], "CMA CGM")
+
+        # 6. Export comparison as genuine PDF binary
+        pdf_status, pdf_body = client.request(
+            "GET",
+            "/api/freight-compare/export-pdf?origin_country=India&dest_country=USA&mode=Sea",
+        )
+        self.assertEqual(pdf_status, 200)
+        self.assertTrue(str(pdf_body).startswith("%PDF-1.4"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
