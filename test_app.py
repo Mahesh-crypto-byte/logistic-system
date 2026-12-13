@@ -1752,6 +1752,254 @@ class Relay360IntegrationTest(unittest.TestCase):
         self.assertEqual(pdf_status, 200)
         self.assertTrue(str(pdf_body).startswith("%PDF-1.4"))
 
+    def test_18_loadloop_two_way_space_requests_and_notifications(self) -> None:
+        biz = _TestClient()
+        status, _ = biz.request(
+            "POST",
+            "/api/auth/register",
+            {
+                "name": "Riya Kulkarni",
+                "email": "riya_biz_ll@msme.in",
+                "business_name": "Kulkarni Spices Pvt Ltd",
+                "role": "business",
+                "password": "Password123!",
+            },
+        )
+        self.assertEqual(status, 201)
+
+        trans1 = _TestClient()
+        status, _ = trans1.request(
+            "POST",
+            "/api/auth/register",
+            {
+                "name": "Manoj Patil",
+                "email": "manoj_trans1@fleet.in",
+                "business_name": "Patil Highway Carriers",
+                "role": "operator",
+                "password": "Password123!",
+            },
+        )
+        self.assertEqual(status, 201)
+
+        trans2 = _TestClient()
+        status, _ = trans2.request(
+            "POST",
+            "/api/auth/register",
+            {
+                "name": "Suresh Verma",
+                "email": "suresh_trans2@fleet.in",
+                "business_name": "Verma Freight Express",
+                "role": "operator",
+                "password": "Password123!",
+            },
+        )
+        self.assertEqual(status, 201)
+
+        # Transporter 1 publishes two vehicles
+        status, v1_res = trans1.request(
+            "POST",
+            "/api/loadloop/space/vehicles",
+            {
+                "truck_code": "MH-12-PT-1010",
+                "vehicle_type": "14ft Eicher",
+                "total_capacity_tonnes": 6.0,
+                "occupied_tonnes": 2.0,
+                "current_location": "Pune",
+                "destination": "Mumbai",
+                "route": "Pune → Lonavala → Mumbai",
+                "rate_per_ton": 1800,
+            },
+        )
+        self.assertEqual(status, 201)
+        truck1_id = v1_res["truck"]["id"]
+
+        status, v2_res = trans1.request(
+            "POST",
+            "/api/loadloop/space/vehicles",
+            {
+                "truck_code": "MH-12-PT-2020",
+                "vehicle_type": "19ft Container",
+                "total_capacity_tonnes": 8.0,
+                "occupied_tonnes": 3.0,
+                "current_location": "Nashik",
+                "destination": "JNPT",
+                "route": "Nashik → Bhiwandi → JNPT",
+                "rate_per_ton": 2100,
+            },
+        )
+        self.assertEqual(status, 201)
+        truck2_id = v2_res["truck"]["id"]
+
+        # 1. Business views transporters (private email hidden before acceptance)
+        status, biz_ov = biz.request("GET", "/api/loadloop/space/overview")
+        self.assertEqual(status, 200)
+        found_t1 = next(t for t in biz_ov["transporters"] if t["id"] == truck1_id)
+        self.assertEqual(found_t1["available_capacity_tonnes"], 4.0)
+        self.assertNotIn("transporter_contact_email", found_t1)
+
+        # 2. Validation: invalid excess weight & role restriction
+        status, _ = biz.request(
+            "POST",
+            "/api/loadloop/space/requests",
+            {
+                "truck_id": truck1_id,
+                "requested_route": "Pune → Mumbai",
+                "cargo_type": "FMCG / Food",
+                "cargo_weight_tonnes": 9.5,
+            },
+        )
+        self.assertEqual(status, 400)
+
+        status, _ = trans1.request(
+            "POST",
+            "/api/loadloop/space/requests",
+            {
+                "truck_id": truck1_id,
+                "requested_route": "Pune → Mumbai",
+                "cargo_type": "Textiles",
+                "cargo_weight_tonnes": 1.0,
+            },
+        )
+        self.assertEqual(status, 403)
+
+        # 3. Business sends valid space request with matching place & timing
+        status, req_res = biz.request(
+            "POST",
+            "/api/loadloop/space/requests",
+            {
+                "truck_id": truck1_id,
+                "pickup_place": "Pune",
+                "drop_place": "Mumbai",
+                "requested_route": "Pune → Mumbai",
+                "requested_timing": "Today 19:00",
+                "cargo_type": "FMCG / Food",
+                "cargo_weight_tonnes": 1.5,
+                "cargo_notes": "24 sealed spice pallets",
+            },
+        )
+        self.assertEqual(status, 201)
+        req_id = req_res["request"]["id"]
+        self.assertEqual(req_res["request"]["status"], "Pending")
+        self.assertEqual(req_res["request"]["transporter_contact_email"], "")
+        self.assertTrue(req_res["request"]["conditions"]["placeMatch"])
+        self.assertTrue(req_res["request"]["conditions"]["timingMatch"])
+        self.assertTrue(req_res["request"]["conditions"]["spaceMatch"])
+        self.assertTrue(req_res["request"]["conditions"]["allMatched"])
+
+        # 4. Duplicate pending request on same vehicle blocked
+        status, _ = biz.request(
+            "POST",
+            "/api/loadloop/space/requests",
+            {
+                "truck_id": truck1_id,
+                "requested_route": "Pune → Mumbai",
+                "cargo_type": "FMCG / Food",
+                "cargo_weight_tonnes": 1.5,
+            },
+        )
+        self.assertEqual(status, 409)
+
+        # 5. Transporter 1 receives real unseen notification; Transporter 2 sees none
+        status, t2_notif = trans2.request("GET", "/api/loadloop/space/notifications")
+        self.assertEqual(status, 200)
+        self.assertEqual(t2_notif["pendingCount"], 0)
+
+        status, t1_notif = trans1.request("GET", "/api/loadloop/space/notifications")
+        self.assertEqual(status, 200)
+        self.assertEqual(t1_notif["pendingCount"], 1)
+        self.assertEqual(len(t1_notif["unseenNotifications"]), 1)
+        self.assertEqual(t1_notif["unseenNotifications"][0]["business_name"], "Kulkarni Spices Pvt Ltd")
+        self.assertEqual(t1_notif["unseenNotifications"][0]["vehicle_code"], "MH-12-PT-1010")
+        self.assertTrue(t1_notif["unseenNotifications"][0]["conditions"]["allMatched"])
+
+        # 6. Wrong transporter cannot respond; capacity confirmation required before Accept
+        status, _ = trans2.request(
+            "POST",
+            f"/api/loadloop/space/requests/{req_id}/respond",
+            {"decision": "Accepted", "capacity_confirmed": True},
+        )
+        self.assertEqual(status, 403)
+
+        status, _ = trans1.request(
+            "POST",
+            f"/api/loadloop/space/requests/{req_id}/respond",
+            {"decision": "Accepted", "capacity_confirmed": False},
+        )
+        self.assertEqual(status, 400)
+
+        # 7. Transporter 1 confirms capacity and accepts -> both sides updated & details shared
+        status, acc_res = trans1.request(
+            "POST",
+            f"/api/loadloop/space/requests/{req_id}/respond",
+            {
+                "decision": "Accepted",
+                "capacity_confirmed": True,
+                "confirmed_available_tonnes": 4.0,
+                "transporter_response_note": "Dock Gate 2 at 17:30",
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(acc_res["request"]["status"], "Accepted")
+        self.assertEqual(acc_res["request"]["capacity_confirmed"], 1)
+        self.assertEqual(acc_res["truck"]["available_capacity_tonnes"], 2.5)
+        self.assertEqual(acc_res["truck"]["occupied_tonnes"], 3.5)
+
+        # Verify persisted two-way connection after fresh re-login / reload
+        biz_relog = _TestClient()
+        biz_relog.request("POST", "/api/auth/login", {"email": "riya_biz_ll@msme.in", "password": "Password123!"})
+        status, biz_after = biz_relog.request("GET", "/api/loadloop/space/overview")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(biz_after["confirmedConnections"]), 1)
+        conn_biz = biz_after["confirmedConnections"][0]
+        self.assertEqual(conn_biz["status"], "Accepted")
+        self.assertEqual(conn_biz["transporter_contact_email"], "manoj_trans1@fleet.in")
+        self.assertEqual(conn_biz["agreed_estimated_charge"], 2700)
+
+        status, t1_after = trans1.request("GET", "/api/loadloop/space/overview")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(t1_after["confirmedConnections"]), 1)
+        conn_t1 = t1_after["confirmedConnections"][0]
+        self.assertEqual(conn_t1["business_contact_email"], "riya_biz_ll@msme.in")
+        self.assertEqual(conn_t1["cargo_weight_tonnes"], 1.5)
+
+        # Notification should now be marked seen and pendingCount 0
+        status, t1_notif_after = trans1.request("GET", "/api/loadloop/space/notifications")
+        self.assertEqual(status, 200)
+        self.assertEqual(t1_notif_after["pendingCount"], 0)
+        self.assertEqual(len(t1_notif_after["unseenNotifications"]), 0)
+
+        # 8. Reject flow on second truck leaves capacity untouched and updates both dashboards
+        status, req2 = biz.request(
+            "POST",
+            "/api/loadloop/space/requests",
+            {
+                "truck_id": truck2_id,
+                "requested_route": "Nashik → JNPT",
+                "cargo_type": "Textiles",
+                "cargo_weight_tonnes": 2.0,
+            },
+        )
+        self.assertEqual(status, 201)
+        req2_id = req2["request"]["id"]
+
+        status, rej_res = trans1.request(
+            "POST",
+            f"/api/loadloop/space/requests/{req2_id}/respond",
+            {
+                "decision": "Rejected",
+                "transporter_response_note": "Full container reserved on next leg",
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(rej_res["request"]["status"], "Rejected")
+        self.assertEqual(rej_res["truck"]["available_capacity_tonnes"], 5.0)
+
+        status, biz_final = biz.request("GET", "/api/loadloop/space/overview")
+        self.assertEqual(status, 200)
+        rej_item = next(r for r in biz_final["requests"] if r["id"] == req2_id)
+        self.assertEqual(rej_item["status"], "Rejected")
+        self.assertEqual(rej_item["transporter_contact_email"], "")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

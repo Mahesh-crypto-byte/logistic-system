@@ -20,6 +20,12 @@ let telemetryStreamTimer = null;
 let telemetryItems = [];
 let currentRoutePlan = null;
 let selectedRouteId = null;
+let pendingOptimizedRouteDraft = null;
+let llSpacePollTimer = null;
+let llSpaceCache = { transporters: [], myVehicles: [], requests: [], confirmedConnections: [], unseenNotifications: [], pendingNotifications: [] };
+let llActivePopupRequest = null;
+let llLinkPopupRequest = null;
+let llLastPendingCount = -1;
 let routeHistoryItems = [];
 let rpLeafletMap = null;
 let rpLayerGroup = null;
@@ -295,10 +301,14 @@ function handleSessionExpired() {
     connectAllProviders = [];
     connectActiveProfileId = null;
     stopTelemetryStream();
+    stopLoadloopSpacePolling();
     closeMobileSidebar();
     closeShareModal();
     closeProviderProfile();
     closeLegModal();
+    closeLoadloopRequestModal();
+    hideTransporterPopupUi();
+    hidePopupLinkBar();
     document.getElementById("appShell").classList.add("hidden");
     document.getElementById("authShell").classList.remove("hidden");
 }
@@ -327,6 +337,7 @@ function onAuthenticated(user) {
     }
 
     navigateToPage("dashboard");
+    startLoadloopSpacePolling();
 }
 
 async function initAuth() {
@@ -349,6 +360,7 @@ function navigateToPage(page) {
     if (page === "coordinate") {
         target = "coco";
         initialTab = "coordination";
+        connectActiveTab = "coordination";
     }
     const btn = document.querySelector(`.nav-btn[data-page="${target}"]`);
     showPage(target, btn);
@@ -1764,6 +1776,8 @@ function switchLoopTab(tab, btn) {
         if (tlLeafletMap) {
             setTimeout(() => tlLeafletMap.invalidateSize(), 60);
         }
+    } else if (tab === "space") {
+        loadLoadloopSpace();
     } else if (tab === "collab") {
         loadCollabWorkspace();
     } else if (tab === "chain") {
@@ -1778,6 +1792,7 @@ async function refreshAllLoopAndTruckLink() {
         refreshTruckLinkMap(),
         loadTruckLinkBookings(),
         loadTruckLinkDisputes(),
+        loadLoadloopSpace(),
         loadCollabWorkspace(),
         loadLoopChainOnly(),
         loadErpWorkspace(),
@@ -2683,6 +2698,8 @@ async function loadLoopWorkspace() {
         if (tlLeafletMap) {
             setTimeout(() => tlLeafletMap.invalidateSize(), 60);
         }
+    } else if (activeTab === "space") {
+        await loadLoadloopSpace();
     } else if (activeTab === "collab") {
         await loadCollabWorkspace();
     } else if (activeTab === "erp") {
@@ -3539,6 +3556,9 @@ function handleModalBackdropClick(event) {
     if (event.target.id === "legDetailModal") {
         closeLegModal();
     }
+    if (event.target.id === "llRequestSpaceModal") {
+        closeLoadloopRequestModal();
+    }
 }
 
 /* ---------- COORDINATE (Shipments & Quotations) ---------- */
@@ -3659,10 +3679,25 @@ async function createShipment(event) {
         status: document.getElementById("newShipmentStatus").value,
     };
 
+    if (
+        pendingOptimizedRouteDraft &&
+        payload.route === pendingOptimizedRouteDraft.route &&
+        payload.distance_km === pendingOptimizedRouteDraft.distance_km &&
+        payload.medium === "Road"
+    ) {
+        payload.rate_per_km = pendingOptimizedRouteDraft.rate_per_km;
+        payload.total_charge = pendingOptimizedRouteDraft.total_charge;
+        payload.estimated_savings = pendingOptimizedRouteDraft.estimated_savings;
+    }
+
     try {
         await apiRequest("/api/shipments", { method: "POST", body: payload });
+        pendingOptimizedRouteDraft = null;
+        const draftNotice = document.getElementById("shipmentDraftNotice");
+        if (draftNotice) draftNotice.classList.add("hidden");
         document.getElementById("createShipmentForm").reset();
         await loadCoordinateData();
+        loadConnectTabCounts();
         showToast("Shipment created with automatic ₹/km calculation.");
     } catch (err) {
         showToast(err.message, true);
@@ -5066,37 +5101,69 @@ function renderSvgRouteMapFallback(plan) {
     `;
 }
 
-async function dispatchOptimizedShipment() {
-    if (!currentRoutePlan) return;
+function dispatchOptimizedShipment() {
+    if (!currentRoutePlan || !Array.isArray(currentRoutePlan.routes) || !currentRoutePlan.routes.length) {
+        showToast("Optimize a route first to dispatch as a shipment.", true);
+        return;
+    }
     const chosen =
         currentRoutePlan.routes.find((r) => r.id === selectedRouteId) ||
         currentRoutePlan.routes.find((r) => r.isRecommended) ||
         currentRoutePlan.routes[0];
 
     const routeLabel = `${currentRoutePlan.origin.name} → ${currentRoutePlan.destination.name}`;
-    const ratePerKm = Number((chosen.totalCost / Math.max(1, chosen.distanceKm)).toFixed(2));
+    const partnerName = `${chosen.name} (${chosen.code})`;
+    const goodsType = currentRoutePlan.goodsType || "General Goods";
+    const distanceKm = Math.max(1, Math.round(Number(chosen.distanceKm || 1)));
+    const ratePerKm = Number((Number(chosen.totalCost || 0) / Math.max(1, Number(chosen.distanceKm || distanceKm))).toFixed(2));
+    const totalCharge = Number(chosen.totalCost || 0);
+    const estimatedSavings = Number((currentRoutePlan.savings && currentRoutePlan.savings.costSavings) || 0);
 
-    try {
-        await apiRequest("/api/shipments", {
-            method: "POST",
-            body: {
-                route: routeLabel,
-                partner_name: `${chosen.name} (${chosen.code})`,
-                goods_type: currentRoutePlan.goodsType,
-                medium: "Road",
-                distance_km: chosen.distanceKm,
-                rate_per_km: ratePerKm,
-                total_charge: chosen.totalCost,
-                estimated_savings: currentRoutePlan.savings.costSavings || 0,
-                status: "Processing",
-            },
-        });
-        showToast(
-            `Dispatched ${routeLabel} via ${chosen.code} (saves ${formatINR(currentRoutePlan.savings.costSavings || 0)})`
-        );
-    } catch (err) {
-        showToast(err.message, true);
+    pendingOptimizedRouteDraft = {
+        route: routeLabel,
+        distance_km: distanceKm,
+        rate_per_km: ratePerKm,
+        total_charge: totalCharge,
+        estimated_savings: estimatedSavings,
+    };
+
+    navigateToPage("coordinate");
+
+    const routeEl = document.getElementById("newShipmentRoute");
+    const partnerEl = document.getElementById("newShipmentPartner");
+    const goodsEl = document.getElementById("newShipmentGoods");
+    const mediumEl = document.getElementById("newShipmentMedium");
+    const distEl = document.getElementById("newShipmentDistance");
+    const statusEl = document.getElementById("newShipmentStatus");
+
+    if (routeEl) routeEl.value = routeLabel;
+    if (partnerEl) partnerEl.value = partnerName;
+    if (goodsEl && Array.from(goodsEl.options).some((opt) => opt.value === goodsType)) {
+        goodsEl.value = goodsType;
     }
+    if (mediumEl) mediumEl.value = "Road";
+    if (distEl) distEl.value = String(distanceKm);
+    if (statusEl) statusEl.value = "Processing";
+
+    const draftNotice = document.getElementById("shipmentDraftNotice");
+    if (draftNotice) {
+        draftNotice.classList.remove("hidden");
+        draftNotice.innerHTML = `
+            <strong>Optimal Route Loaded (${escapeHtml(chosen.code)}):</strong>
+            ${escapeHtml(routeLabel)} · ${escapeHtml(distanceKm)} km · Est. Rate ₹${escapeHtml(ratePerKm)}/km ·
+            Est. Savings ${formatINR(estimatedSavings)}. Review fields below and click <strong>Create Shipment</strong>.
+        `;
+    }
+
+    const formEl = document.getElementById("createShipmentForm");
+    if (formEl && typeof formEl.scrollIntoView === "function") {
+        formEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    if (routeEl && typeof routeEl.focus === "function") {
+        routeEl.focus();
+    }
+
+    showToast(`Optimal route ${routeLabel} loaded in CO&CO → Coordination. Review and click Create Shipment.`);
 }
 
 function openDisruptionFromRoute() {
@@ -7074,4 +7141,749 @@ async function requestCompareQuote(idx) {
 function downloadFreightComparisonPdf() {
     const params = buildFreightCompareParams();
     window.open("/api/freight-compare/export-pdf?" + params.toString(), "_blank", "noopener");
+}
+
+/* ---------- LOADLOOP Two-Way Business <-> Transporter Space Requests ---------- */
+
+function startLoadloopSpacePolling() {
+    stopLoadloopSpacePolling();
+    llLastPendingCount = -1;
+    pollLoadloopSpaceLive();
+    llSpacePollTimer = setInterval(pollLoadloopSpaceLive, 5000);
+}
+
+function stopLoadloopSpacePolling() {
+    if (llSpacePollTimer) {
+        clearInterval(llSpacePollTimer);
+        llSpacePollTimer = null;
+    }
+    llActivePopupRequest = null;
+    llLastPendingCount = -1;
+}
+
+function _updateLoadloopSpaceBadges(pendingCount) {
+    const count = Number(pendingCount || 0);
+    const navBadge = document.getElementById("navLoopSpaceBadge");
+    if (navBadge) {
+        navBadge.textContent = String(count);
+        navBadge.classList.toggle("hidden", count <= 0);
+    }
+    const tabBadge = document.getElementById("loopTabSpaceBadge");
+    if (tabBadge) {
+        tabBadge.textContent = String(count);
+        tabBadge.classList.toggle("hidden", count <= 0);
+    }
+    const transPill = document.getElementById("llTransporterPendingPill");
+    if (transPill) {
+        transPill.textContent = `${count} Pending`;
+        transPill.className = `badge ${count > 0 ? "badge-amber" : "badge-neutral"}`;
+    }
+}
+
+async function pollLoadloopSpaceLive() {
+    if (!currentUser) return;
+    try {
+        if (currentUser.role === "operator" || currentUser.role === "admin") {
+            const data = await apiRequest("/api/loadloop/space/notifications", { skipAuthRedirect: true });
+            const count = Number(data.pendingCount || 0);
+            _updateLoadloopSpaceBadges(count);
+            const unseen = data.unseenNotifications || [];
+            const pendingAll = data.pendingNotifications || unseen;
+            updateTransporterPopupLinkBar(pendingAll[0] || null);
+            if (unseen.length > 0 && currentUser.role === "operator") {
+                const nextReq = unseen[0];
+                if (!llActivePopupRequest || llActivePopupRequest.id !== nextReq.id) {
+                    showTransporterSpacePopup(nextReq);
+                }
+            }
+            const spacePanel = document.getElementById("loopTab-space");
+            const loopSection = document.getElementById("loadloop");
+            if (
+                llLastPendingCount !== -1 &&
+                llLastPendingCount !== count &&
+                loopSection &&
+                !loopSection.classList.contains("hidden") &&
+                spacePanel &&
+                !spacePanel.classList.contains("hidden")
+            ) {
+                await loadLoadloopSpace({ skipPopupCheck: true });
+            }
+            llLastPendingCount = count;
+        } else if (currentUser.role === "business") {
+            const spacePanel = document.getElementById("loopTab-space");
+            const loopSection = document.getElementById("loadloop");
+            const reqModal = document.getElementById("llRequestSpaceModal");
+            if (
+                loopSection &&
+                !loopSection.classList.contains("hidden") &&
+                spacePanel &&
+                !spacePanel.classList.contains("hidden") &&
+                (!reqModal || reqModal.classList.contains("hidden"))
+            ) {
+                await loadLoadloopSpace({ quiet: true, skipPopupCheck: true });
+            }
+        }
+    } catch (_) {
+        // Ignore transient polling hiccups.
+    }
+}
+
+async function loadLoadloopSpace(options = {}) {
+    const role = currentUser ? currentUser.role : "business";
+    const showBusiness = role === "business" || role === "admin";
+    const showTransporter = role === "operator" || role === "admin";
+
+    const bizPanel = document.getElementById("llSpaceBusinessPanel");
+    const transPanel = document.getElementById("llSpaceTransporterPanel");
+    const roleBadge = document.getElementById("llSpaceRoleBadge");
+    if (bizPanel) bizPanel.classList.toggle("hidden", !showBusiness);
+    if (transPanel) transPanel.classList.toggle("hidden", !showTransporter);
+    if (roleBadge) {
+        roleBadge.textContent =
+            role === "operator" ? "Transporter Login" : role === "admin" ? "Admin Oversight" : "Business Login";
+    }
+
+    const transList = document.getElementById("llSpaceTransportersList");
+    if (!options.quiet && transList && showBusiness && !llSpaceCache.transporters.length) {
+        transList.innerHTML = '<div class="skeleton-line"></div><div class="skeleton-line"></div>';
+    }
+
+    try {
+        const data = await apiRequest("/api/loadloop/space/overview");
+        llSpaceCache = {
+            transporters: data.transporters || [],
+            myVehicles: data.myVehicles || [],
+            requests: data.requests || [],
+            confirmedConnections: data.confirmedConnections || [],
+            unseenNotifications: data.unseenNotifications || [],
+            pendingNotifications: data.pendingNotifications || [],
+        };
+        _updateLoadloopSpaceBadges(data.pendingCount || 0);
+
+        if (showBusiness) {
+            renderLoadloopTransporters();
+            renderBusinessSpaceRequests();
+            renderConfirmedConnections(
+                llSpaceCache.confirmedConnections,
+                "llBusinessConfirmedList",
+                "business"
+            );
+        }
+        if (showTransporter) {
+            renderTransporterSpaceRequests();
+            renderConfirmedConnections(
+                llSpaceCache.confirmedConnections,
+                "llTransporterConfirmedList",
+                "operator"
+            );
+            renderTransporterFleetVehicles();
+            updateTransporterPopupLinkBar(llSpaceCache.pendingNotifications[0] || null);
+            if (!options.skipPopupCheck && role === "operator" && llSpaceCache.unseenNotifications.length > 0) {
+                const firstUnseen = llSpaceCache.unseenNotifications[0];
+                if (!llActivePopupRequest || llActivePopupRequest.id !== firstUnseen.id) {
+                    showTransporterSpacePopup(firstUnseen);
+                }
+            }
+        }
+    } catch (err) {
+        if (!options.quiet) {
+            showToast(err.message, true);
+        }
+    }
+}
+
+function renderLoadloopTransporters() {
+    const container = document.getElementById("llSpaceTransportersList");
+    if (!container) return;
+
+    const q = (document.getElementById("llSpaceSearch")?.value || "").trim().toLowerCase();
+    const list = llSpaceCache.transporters.filter((t) => {
+        if (!q) return true;
+        const hay = `${t.company_name} ${t.truck_code} ${t.vehicle_type} ${t.route} ${t.current_location} ${t.destination}`.toLowerCase();
+        return hay.includes(q);
+    });
+
+    if (!list.length) {
+        container.innerHTML = renderEmptyState(
+            "No matching transporter vehicles found",
+            "Try clearing your search filter or ask a transporter to publish vehicle capacity."
+        );
+        return;
+    }
+
+    const pendingTruckIds = new Set(
+        llSpaceCache.requests.filter((r) => r.status === "Pending").map((r) => Number(r.truck_id))
+    );
+
+    container.innerHTML = list
+        .map((t) => {
+            const avail = Number(t.available_capacity_tonnes || 0);
+            const total = Math.max(0.1, Number(t.total_capacity_tonnes || 1));
+            const utilPct = Math.min(100, Math.round((Number(t.occupied_tonnes || 0) / total) * 100));
+            const hasPending = pendingTruckIds.has(Number(t.id));
+            const isFull = avail <= 0.05;
+
+            const actionBtn = isFull
+                ? `<button type="button" class="btn btn-secondary btn-sm" disabled>Vehicle Full</button>`
+                : hasPending
+                ? `<button type="button" class="btn btn-secondary btn-sm" disabled>Request Pending</button>`
+                : `<button type="button" class="btn btn-primary btn-sm" onclick="openLoadloopRequestModal(${t.id})">Request Available Space</button>`;
+
+            return `
+                <article class="provider-card">
+                    <div>
+                        <div class="provider-head">
+                            <div>
+                                <h4>${escapeHtml(t.company_name)}</h4>
+                                <span class="mono" style="font-size:12px; color:var(--text-muted);">${escapeHtml(t.truck_code)} · ${escapeHtml(t.vehicle_type)}</span>
+                            </div>
+                            <span class="badge ${isFull ? "badge-neutral" : "badge-teal"}">${isFull ? "Full" : `${avail}t Available`}</span>
+                        </div>
+                        <p class="provider-meta" style="margin-top:8px;">
+                            <strong>Route:</strong> ${escapeHtml(t.route)} (${escapeHtml(t.current_location)} → ${escapeHtml(t.destination)})<br>
+                            <strong>Departure:</strong> ${escapeHtml(t.departure_time || "Scheduled")} · <strong>Rate:</strong> <span class="mono">${formatINR(t.rate_per_ton)}/t</span>
+                        </p>
+                        <div class="capacity-meter" style="margin-top:10px;">
+                            <div class="capacity-meter-labels">
+                                <span>Loaded: ${escapeHtml(t.occupied_tonnes)}t / ${escapeHtml(t.total_capacity_tonnes)}t</span>
+                                <strong class="mono">${avail}t free space</strong>
+                            </div>
+                            <div class="capacity-track"><div class="capacity-fill" style="width:${utilPct}%;"></div></div>
+                        </div>
+                    </div>
+                    <div class="item-actions" style="margin-top:4px;">
+                        ${actionBtn}
+                    </div>
+                </article>
+            `;
+        })
+        .join("");
+}
+
+function renderSpaceConditionsGrid(conditions) {
+    if (!conditions) return "";
+    return `
+        <div class="ll-cond-grid">
+            <div class="ll-cond-chip ${conditions.placeMatch ? "is-pass" : "is-warn"}">
+                <strong>${conditions.placeMatch ? "✓ Place Match" : "⚠ Check Place"}</strong><br>
+                ${escapeHtml(conditions.placeDetail || "")}
+            </div>
+            <div class="ll-cond-chip ${conditions.timingMatch ? "is-pass" : "is-warn"}">
+                <strong>${conditions.timingMatch ? "✓ Timing Match" : "⚠ Check Timing"}</strong><br>
+                ${escapeHtml(conditions.timingDetail || "")}
+            </div>
+            <div class="ll-cond-chip ${conditions.spaceMatch ? "is-pass" : "is-warn"}">
+                <strong>${conditions.spaceMatch ? "✓ Space Available" : "⚠ Low Space"}</strong><br>
+                ${escapeHtml(conditions.spaceDetail || "")}
+            </div>
+        </div>
+    `;
+}
+
+function openLoadloopRequestModal(truckId) {
+    const truck = llSpaceCache.transporters.find((t) => Number(t.id) === Number(truckId));
+    if (!truck) return;
+
+    document.getElementById("llReqTruckId").value = String(truck.id);
+    const pickupEl = document.getElementById("llReqPickupPlace");
+    const dropEl = document.getElementById("llReqDropPlace");
+    const timingEl = document.getElementById("llReqTiming");
+    const routeEl = document.getElementById("llReqRoute");
+    if (pickupEl) pickupEl.value = truck.current_location || "";
+    if (dropEl) dropEl.value = truck.destination || "";
+    if (timingEl) timingEl.value = truck.departure_time || "Today 18:00";
+    if (routeEl) routeEl.value = truck.route || `${truck.current_location} → ${truck.destination}`;
+
+    const weightEl = document.getElementById("llReqWeight");
+    const avail = Number(truck.available_capacity_tonnes || 0);
+    weightEl.max = String(avail);
+    weightEl.value = String(Math.min(1.5, avail));
+    document.getElementById("llReqNotes").value = "";
+
+    document.getElementById("llReqVehicleSummary").innerHTML = `
+        <strong>${escapeHtml(truck.company_name)}</strong> · <span class="mono">${escapeHtml(truck.truck_code)}</span> (${escapeHtml(truck.vehicle_type)})<br>
+        Corridor: ${escapeHtml(truck.route)} · Departs: <strong>${escapeHtml(truck.departure_time || "Scheduled")}</strong> · Free Space: <strong class="mono">${avail}t</strong> · Rate: <span class="mono">${formatINR(truck.rate_per_ton)}/t</span>
+    `;
+    syncReqSpacePreview();
+    document.getElementById("llRequestSpaceModal").classList.remove("hidden");
+}
+
+function syncReqSpacePreview() {
+    const previewEl = document.getElementById("llReqConditionPreview");
+    const truckId = Number(document.getElementById("llReqTruckId")?.value || 0);
+    const truck = llSpaceCache.transporters.find((t) => Number(t.id) === truckId);
+    const pickup = (document.getElementById("llReqPickupPlace")?.value || "").trim();
+    const drop = (document.getElementById("llReqDropPlace")?.value || "").trim();
+    const timing = (document.getElementById("llReqTiming")?.value || "").trim();
+    const routeEl = document.getElementById("llReqRoute");
+    if (routeEl && (pickup || drop)) {
+        routeEl.value = `${pickup} → ${drop}`.trim();
+    }
+    if (!previewEl || !truck) return;
+
+    const reqW = Number(document.getElementById("llReqWeight")?.value || 0);
+    const avail = Number(truck.available_capacity_tonnes || 0);
+    const hay = `${truck.route} ${truck.current_location} ${truck.destination}`.toLowerCase();
+    const placeOk = Boolean(pickup && drop) && hay.includes(pickup.toLowerCase()) && hay.includes(drop.toLowerCase());
+    const depLow = (truck.departure_time || "").toLowerCase();
+    const timLow = timing.toLowerCase();
+    const timingOk = !timLow || timLow.includes("flex") || !depLow || (depLow.includes("today") === timLow.includes("today")) || (!timLow.includes("today") && !timLow.includes("tomorrow"));
+    const spaceOk = reqW > 0 && reqW <= avail;
+
+    previewEl.innerHTML = `
+        <strong>Match Preview Sent to Operator:</strong>
+        <span>${placeOk ? "✓ Place aligned" : "⚠ Place to verify"}</span> ·
+        <span>${timingOk ? "✓ Timing aligned" : "⚠ Timing to verify"}</span> ·
+        <span>${spaceOk ? `✓ Space fits (${reqW}t ≤ ${avail}t)` : `⚠ Exceeds ${avail}t`}</span>
+    `;
+}
+
+function closeLoadloopRequestModal() {
+    const modal = document.getElementById("llRequestSpaceModal");
+    if (modal) modal.classList.add("hidden");
+}
+
+async function submitLoadloopSpaceRequest(event) {
+    event.preventDefault();
+    const pickup_place = (document.getElementById("llReqPickupPlace")?.value || "").trim();
+    const drop_place = (document.getElementById("llReqDropPlace")?.value || "").trim();
+    const requested_timing = (document.getElementById("llReqTiming")?.value || "").trim();
+    const payload = {
+        truck_id: Number(document.getElementById("llReqTruckId").value),
+        pickup_place,
+        drop_place,
+        requested_timing,
+        requested_route: document.getElementById("llReqRoute").value.trim() || `${pickup_place} → ${drop_place}`,
+        cargo_type: document.getElementById("llReqCargoType").value,
+        cargo_weight_tonnes: Number(document.getElementById("llReqWeight").value),
+        cargo_notes: document.getElementById("llReqNotes").value.trim(),
+    };
+
+    try {
+        const res = await apiRequest("/api/loadloop/space/requests", {
+            method: "POST",
+            body: payload,
+        });
+        closeLoadloopRequestModal();
+        showToast(`Space request #${res.request.id} sent to ${res.request.transporter_company} (${res.request.conditions?.matchLabel || "Pending"}).`);
+        await loadLoadloopSpace({ skipPopupCheck: true });
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+function renderBusinessSpaceRequests() {
+    const container = document.getElementById("llBusinessRequestsList");
+    if (!container) return;
+
+    const list = llSpaceCache.requests;
+    if (!list.length) {
+        container.innerHTML = renderEmptyState(
+            "No cargo space requests sent yet",
+            "Select an available transporter vehicle above and click Request Available Space."
+        );
+        return;
+    }
+
+    container.innerHTML = list
+        .map((r) => {
+            const badgeCls =
+                r.status === "Accepted"
+                    ? "badge-green"
+                    : r.status === "Rejected"
+                    ? "badge-danger"
+                    : "badge-amber";
+            const condHtml = renderSpaceConditionsGrid(r.conditions);
+            const contactBlock =
+                r.status === "Accepted"
+                    ? `<div style="margin-top:8px; padding:9px 11px; border-radius:8px; background:#f0fdfa; border:1px solid #99f6e4; font-size:12.5px;">
+                           <strong>Connection Confirmed — Shared Transporter Details:</strong><br>
+                           Contact: <strong>${escapeHtml(r.transporter_contact_name)}</strong> (${escapeHtml(r.transporter_contact_email)})<br>
+                           Verified Available Space: <strong class="mono">${escapeHtml(r.confirmed_available_tonnes ?? r.live_available_capacity_tonnes)}t</strong> · Est. Charge: <strong class="mono">${formatINR(r.agreed_estimated_charge)}</strong>
+                           ${r.transporter_response_note ? `<br>Note: ${escapeHtml(r.transporter_response_note)}` : ""}
+                       </div>`
+                    : r.status === "Rejected" && r.transporter_response_note
+                    ? `<p class="provider-meta" style="color:var(--accent-danger);">Transporter Note: ${escapeHtml(r.transporter_response_note)}</p>`
+                    : `<p class="provider-meta">Awaiting transporter condition &amp; capacity verification...</p>`;
+
+            return `
+                <div class="list-item">
+                    <div class="provider-head">
+                        <div>
+                            <h4>${escapeHtml(r.transporter_company)} · <span class="mono">${escapeHtml(r.vehicle_code)}</span></h4>
+                            <p class="provider-meta">${escapeHtml(r.vehicle_type)} · Route: <strong>${escapeHtml(r.requested_route)}</strong> · Timing: <strong>${escapeHtml(r.requested_timing || "Scheduled")}</strong></p>
+                        </div>
+                        <span class="badge ${badgeCls}">${escapeHtml(r.status)}</span>
+                    </div>
+                    <p class="provider-meta">
+                        Cargo: <strong>${escapeHtml(r.cargo_type)}</strong> (<span class="mono">${escapeHtml(r.cargo_weight_tonnes)}t</span>)
+                        ${r.cargo_notes ? `· ${escapeHtml(r.cargo_notes)}` : ""}
+                    </p>
+                    ${condHtml}
+                    ${contactBlock}
+                </div>
+            `;
+        })
+        .join("");
+}
+
+function renderTransporterSpaceRequests() {
+    const container = document.getElementById("llTransporterRequestsList");
+    if (!container) return;
+
+    const list = llSpaceCache.requests;
+    if (!list.length) {
+        container.innerHTML = renderEmptyState(
+            "No incoming space requests",
+            "When a business clicks Request Available Space on one of your vehicles, you will receive an instant notification here."
+        );
+        return;
+    }
+
+    container.innerHTML = list
+        .map((r) => {
+            const badgeCls =
+                r.status === "Accepted"
+                    ? "badge-green"
+                    : r.status === "Rejected"
+                    ? "badge-danger"
+                    : "badge-amber";
+            const liveAvail = Number(r.live_available_capacity_tonnes || 0);
+            const hasEnough = liveAvail >= Number(r.cargo_weight_tonnes || 0);
+            const cond = r.conditions || {};
+            const matchBadge = cond.allMatched
+                ? `<span class="badge badge-teal">All Conditions Matched</span>`
+                : `<span class="badge badge-amber">Review Conditions</span>`;
+
+            const decisionControls =
+                r.status === "Pending"
+                    ? `<div style="margin-top:10px; padding:10px 12px; border:1px solid var(--border-hairline); border-radius:9px; background:var(--bg-surface-subtle);">
+                           <label style="display:flex; align-items:flex-start; gap:8px; font-size:12.5px; font-weight:600; cursor:pointer; margin-bottom:8px;">
+                               <input type="checkbox" id="llRespCapConfirm-${r.id}" style="width:auto; margin-top:2px;" ${hasEnough ? "" : "disabled"}>
+                               <span>Confirm vehicle <span class="mono">${escapeHtml(r.vehicle_code)}</span> has sufficient capacity (${liveAvail}t free for ${escapeHtml(r.cargo_weight_tonnes)}t) and place/timing conditions match</span>
+                           </label>
+                           <div class="grid-form" style="gap:8px;">
+                               <div class="field-group">
+                                   <label for="llRespVerifiedCap-${r.id}">Verified Free Space (t)</label>
+                                   <input type="number" id="llRespVerifiedCap-${r.id}" step="0.1" min="0" value="${liveAvail}">
+                               </div>
+                               <div class="field-group">
+                                   <label for="llRespNote-${r.id}">Dispatch / Dock Note</label>
+                                   <input type="text" id="llRespNote-${r.id}" placeholder="Loading window or bay confirmation">
+                               </div>
+                           </div>
+                           <div class="item-actions" style="margin-top:10px;">
+                               <button type="button" class="btn btn-primary btn-sm" onclick="respondSpaceRequest(${r.id}, 'Accepted')" ${hasEnough ? "" : "disabled"}>Accept</button>
+                               <button type="button" class="btn btn-danger btn-sm" onclick="respondSpaceRequest(${r.id}, 'Rejected')">Reject</button>
+                           </div>
+                       </div>`
+                    : `<p class="provider-meta" style="margin-top:6px;">
+                           Capacity &amp; Conditions Confirmed: <strong>${r.capacity_confirmed ? "Yes" : "No"}</strong>
+                           ${r.transporter_response_note ? `· Note: ${escapeHtml(r.transporter_response_note)}` : ""}
+                       </p>`;
+
+            return `
+                <div class="list-item">
+                    <div class="provider-head">
+                        <div>
+                            <h4>${escapeHtml(r.business_name)} <span style="font-weight:500; font-size:12.5px; color:var(--text-secondary);">(${escapeHtml(r.business_contact_name)})</span></h4>
+                            <p class="provider-meta">
+                                Route: <strong>${escapeHtml(r.requested_route)}</strong> · Timing: <strong>${escapeHtml(r.requested_timing || "Scheduled")}</strong> · Vehicle: <span class="mono">${escapeHtml(r.vehicle_code)}</span>
+                            </p>
+                        </div>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                            ${matchBadge}
+                            <span class="badge ${badgeCls}">${escapeHtml(r.status)}</span>
+                        </div>
+                    </div>
+                    <p class="provider-meta">
+                        Cargo: <strong>${escapeHtml(r.cargo_type)}</strong> · Weight: <strong class="mono">${escapeHtml(r.cargo_weight_tonnes)}t</strong> · Live Free Capacity: <strong class="mono">${liveAvail}t</strong>
+                        ${r.cargo_notes ? `<br>Details: ${escapeHtml(r.cargo_notes)}` : ""}
+                    </p>
+                    ${renderSpaceConditionsGrid(cond)}
+                    ${decisionControls}
+                </div>
+            `;
+        })
+        .join("");
+}
+
+function renderConfirmedConnections(list, containerId, viewerRole) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+
+    if (!list.length) {
+        container.innerHTML = renderEmptyState(
+            "No confirmed space connections yet",
+            viewerRole === "operator"
+                ? "Accept a business request after confirming capacity to establish a shared connection."
+                : "Confirmed connections will appear here once a transporter accepts your request."
+        );
+        return;
+    }
+
+    container.innerHTML = list
+        .map((c) => {
+            const counterparty =
+                viewerRole === "operator"
+                    ? `<strong>Business Partner:</strong> ${escapeHtml(c.business_name)} (${escapeHtml(c.business_contact_name)} · ${escapeHtml(c.business_contact_email)})`
+                    : `<strong>Transporter Partner:</strong> ${escapeHtml(c.transporter_company)} (${escapeHtml(c.transporter_contact_name)} · ${escapeHtml(c.transporter_contact_email)})`;
+
+            return `
+                <div class="match-card is-shared">
+                    <div class="provider-head">
+                        <div>
+                            <h4>Connection #${c.id} · ${escapeHtml(c.requested_route)}</h4>
+                            <span class="mono" style="font-size:11.5px; color:var(--text-muted);">Confirmed ${escapeHtml((c.responded_at || c.created_at).slice(0, 16))}</span>
+                        </div>
+                        <span class="badge badge-green">Confirmed Connection</span>
+                    </div>
+                    <p class="provider-meta" style="margin-top:6px;">${counterparty}</p>
+                    <p class="provider-meta">
+                        <strong>Vehicle:</strong> <span class="mono">${escapeHtml(c.vehicle_code)}</span> (${escapeHtml(c.vehicle_type)}) · Remaining Free: <span class="mono">${escapeHtml(c.live_available_capacity_tonnes)}t</span><br>
+                        <strong>Agreed Cargo:</strong> ${escapeHtml(c.cargo_type)} (<span class="mono">${escapeHtml(c.cargo_weight_tonnes)}t</span>) · Est. Agreed Charge: <strong class="mono">${formatINR(c.agreed_estimated_charge)}</strong>
+                        ${c.cargo_notes ? `<br><strong>Cargo Notes:</strong> ${escapeHtml(c.cargo_notes)}` : ""}
+                        ${c.transporter_response_note ? `<br><strong>Transporter Note:</strong> ${escapeHtml(c.transporter_response_note)}` : ""}
+                    </p>
+                </div>
+            `;
+        })
+        .join("");
+}
+
+function renderTransporterFleetVehicles() {
+    const container = document.getElementById("llTransporterVehiclesList");
+    if (!container) return;
+    const list = llSpaceCache.myVehicles;
+    if (!list.length) {
+        container.innerHTML = renderEmptyState(
+            "No vehicles published on this transporter account",
+            "Use the form on the left to publish your truck and start receiving cargo space requests."
+        );
+        return;
+    }
+    container.innerHTML = list
+        .map((v) => {
+            const total = Math.max(0.1, Number(v.total_capacity_tonnes || 1));
+            const avail = Number(v.available_capacity_tonnes || 0);
+            const utilPct = Math.min(100, Math.round((Number(v.occupied_tonnes || 0) / total) * 100));
+            return `
+                <div class="list-item">
+                    <div class="provider-head">
+                        <div>
+                            <h4>${escapeHtml(v.truck_code)} · ${escapeHtml(v.vehicle_type)}</h4>
+                            <p class="provider-meta">${escapeHtml(v.route)} · Rate: <span class="mono">${formatINR(v.rate_per_ton)}/t</span></p>
+                        </div>
+                        <span class="badge ${avail > 0 ? "badge-teal" : "badge-neutral"}">${avail > 0 ? `${avail}t Free` : "Full"}</span>
+                    </div>
+                    <div class="capacity-meter">
+                        <div class="capacity-meter-labels">
+                            <span>Loaded: ${escapeHtml(v.occupied_tonnes)}t / ${escapeHtml(v.total_capacity_tonnes)}t</span>
+                            <strong>${avail}t available</strong>
+                        </div>
+                        <div class="capacity-track"><div class="capacity-fill" style="width:${utilPct}%;"></div></div>
+                    </div>
+                </div>
+            `;
+        })
+        .join("");
+}
+
+async function respondSpaceRequest(reqId, decision) {
+    const confirmEl = document.getElementById(`llRespCapConfirm-${reqId}`);
+    const capEl = document.getElementById(`llRespVerifiedCap-${reqId}`);
+    const noteEl = document.getElementById(`llRespNote-${reqId}`);
+
+    const capacity_confirmed = Boolean(confirmEl && confirmEl.checked);
+    if (decision === "Accepted" && !capacity_confirmed) {
+        showToast("Please check the capacity confirmation box before accepting.", true);
+        if (confirmEl) confirmEl.focus();
+        return;
+    }
+
+    try {
+        await apiRequest(`/api/loadloop/space/requests/${reqId}/respond`, {
+            method: "POST",
+            body: {
+                decision,
+                capacity_confirmed,
+                confirmed_available_tonnes: capEl && capEl.value !== "" ? Number(capEl.value) : null,
+                transporter_response_note: noteEl ? noteEl.value.trim() : "",
+            },
+        });
+        showToast(
+            decision === "Accepted"
+                ? "Request accepted! Connection confirmed and business details shared."
+                : "Request rejected and business dashboard updated."
+        );
+        await loadLoadloopSpace({ skipPopupCheck: true });
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function submitTransporterSpaceVehicle(event) {
+    event.preventDefault();
+    try {
+        const origin = document.getElementById("llVehOrigin").value.trim();
+        const dest = document.getElementById("llVehDest").value.trim();
+        const routeVal = document.getElementById("llVehRoute").value.trim() || `${origin} → ${dest}`;
+        await apiRequest("/api/loadloop/space/vehicles", {
+            method: "POST",
+            body: {
+                company_name: currentUser ? currentUser.business_name : "Transporter Fleet",
+                truck_code: document.getElementById("llVehCode").value.trim(),
+                vehicle_type: document.getElementById("llVehType").value,
+                total_capacity_tonnes: Number(document.getElementById("llVehTotalCap").value),
+                occupied_tonnes: Number(document.getElementById("llVehOccupied").value),
+                current_location: origin,
+                destination: dest,
+                route: routeVal,
+                rate_per_ton: Number(document.getElementById("llVehRate").value),
+            },
+        });
+        document.getElementById("llAddVehicleForm").reset();
+        showToast("Vehicle capacity published! Small businesses can now request space on it.");
+        await loadLoadloopSpace({ skipPopupCheck: true });
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+function updateTransporterPopupLinkBar(req) {
+    const bar = document.getElementById("llSpacePopupLinkBar");
+    if (!bar) return;
+    if (!req || !currentUser || currentUser.role !== "operator") {
+        llLinkPopupRequest = null;
+        bar.classList.add("hidden");
+        return;
+    }
+    llLinkPopupRequest = req;
+    const badge = document.getElementById("llPopupLinkMatchBadge");
+    const meta = document.getElementById("llPopupLinkMeta");
+    const title = document.getElementById("llPopupLinkTitle");
+    const sub = document.getElementById("llPopupLinkSub");
+    const cond = req.conditions || {};
+    if (badge) {
+        badge.textContent = cond.matchLabel || "Pending Review";
+        badge.className = `badge ${cond.allMatched ? "badge-teal" : "badge-amber"}`;
+    }
+    if (meta) {
+        meta.textContent = `${req.vehicle_code} · ${req.cargo_weight_tonnes}t`;
+    }
+    if (title) {
+        title.textContent = `Space Request from ${req.business_name}`;
+    }
+    if (sub) {
+        sub.textContent = `${req.requested_route} · Timing: ${req.requested_timing || req.departure_time || "Scheduled"} · Click to verify & accept`;
+    }
+    bar.classList.remove("hidden");
+}
+
+function hidePopupLinkBar() {
+    const bar = document.getElementById("llSpacePopupLinkBar");
+    if (bar) bar.classList.add("hidden");
+}
+
+function openPopupFromNotificationLink() {
+    if (llLinkPopupRequest) {
+        showTransporterSpacePopup(llLinkPopupRequest);
+    } else {
+        openTransporterSpaceInbox();
+    }
+}
+
+function showTransporterSpacePopup(req) {
+    llActivePopupRequest = req;
+    llLinkPopupRequest = req;
+    updateTransporterPopupLinkBar(req);
+    const modal = document.getElementById("llSpacePopupModal");
+    const body = document.getElementById("llPopupBody");
+    const confirmBox = document.getElementById("llPopupCapacityConfirm");
+    const confirmLabel = document.getElementById("llPopupCapacityLabel");
+    const noteEl = document.getElementById("llPopupRespNote");
+    if (!modal || !body) return;
+
+    const liveAvail = Number(req.live_available_capacity_tonnes || 0);
+    const cond = req.conditions || {};
+    body.innerHTML = `
+        <div class="rr-impact-box" style="margin:0 0 10px;">
+            <div><strong>Business Name:</strong> ${escapeHtml(req.business_name)} (${escapeHtml(req.business_contact_name)})</div>
+            <div><strong>Requested Route &amp; Place:</strong> ${escapeHtml(req.requested_route)}</div>
+            <div><strong>Requested Timing:</strong> ${escapeHtml(req.requested_timing || "Scheduled")} (Truck departs: ${escapeHtml(req.departure_time || "Scheduled")})</div>
+            <div><strong>Cargo Details:</strong> ${escapeHtml(req.cargo_type)} · <strong class="mono">${escapeHtml(req.cargo_weight_tonnes)}t</strong>${req.cargo_notes ? ` — ${escapeHtml(req.cargo_notes)}` : ""}</div>
+            <div><strong>Vehicle Info:</strong> <span class="mono">${escapeHtml(req.vehicle_code)}</span> (${escapeHtml(req.vehicle_type)}) · Truck Route: ${escapeHtml(req.vehicle_route)} · Live Free Space: <strong class="mono">${liveAvail}t</strong></div>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:4px;">
+            <strong style="font-size:12.5px;">Place, Timing &amp; Capacity Condition Match</strong>
+            <span class="badge ${cond.allMatched ? "badge-green" : "badge-amber"}">${escapeHtml(cond.matchLabel || "Check Conditions")}</span>
+        </div>
+        ${renderSpaceConditionsGrid(cond)}
+    `;
+    if (confirmBox) confirmBox.checked = false;
+    if (confirmLabel) {
+        confirmLabel.textContent = `I confirm vehicle ${req.vehicle_code} has sufficient available cargo capacity (${liveAvail}t free for ${req.cargo_weight_tonnes}t) and place/timing conditions match.`;
+    }
+    if (noteEl) noteEl.value = "";
+    modal.classList.remove("hidden");
+}
+
+function hideTransporterPopupUi() {
+    const modal = document.getElementById("llSpacePopupModal");
+    if (modal) modal.classList.add("hidden");
+    llActivePopupRequest = null;
+}
+
+async function dismissTransporterPopup() {
+    const req = llActivePopupRequest;
+    hideTransporterPopupUi();
+    if (req) {
+        try {
+            await apiRequest(`/api/loadloop/space/notifications/${req.id}/seen`, { method: "POST", body: {} });
+        } catch (_) {
+            // Ignore dismiss errors.
+        }
+    }
+}
+
+async function openTransporterSpaceInbox() {
+    await dismissTransporterPopup();
+    navigateToPage("loadloop");
+    const spaceBtn = document.querySelector('[data-loop-tab="space"]');
+    switchLoopTab("space", spaceBtn);
+}
+
+async function respondPopupSpaceRequest(decision) {
+    const req = llActivePopupRequest;
+    if (!req) return;
+    const confirmBox = document.getElementById("llPopupCapacityConfirm");
+    const noteEl = document.getElementById("llPopupRespNote");
+    const capacity_confirmed = Boolean(confirmBox && confirmBox.checked);
+
+    if (decision === "Accepted" && !capacity_confirmed) {
+        showToast("Please confirm sufficient vehicle capacity before accepting.", true);
+        if (confirmBox) confirmBox.focus();
+        return;
+    }
+
+    try {
+        await apiRequest(`/api/loadloop/space/requests/${req.id}/respond`, {
+            method: "POST",
+            body: {
+                decision,
+                capacity_confirmed,
+                confirmed_available_tonnes: req.live_available_capacity_tonnes,
+                transporter_response_note: noteEl ? noteEl.value.trim() : "",
+            },
+        });
+        hideTransporterPopupUi();
+        showToast(
+            decision === "Accepted"
+                ? `Accepted ${req.business_name}'s cargo request! Connection details shared.`
+                : `Rejected ${req.business_name}'s request.`
+        );
+        await loadLoadloopSpace({ skipPopupCheck: false });
+    } catch (err) {
+        showToast(err.message, true);
+    }
 }

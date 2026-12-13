@@ -39,6 +39,7 @@ from loop_matcher import (
     distance_between_hubs,
     find_replacement_legs,
     load_hub_map,
+    parse_iso_dt,
     recheck_downstream_legs,
     suggest_next_and_loops,
 )
@@ -873,6 +874,14 @@ class Relay360Handler(BaseHTTPRequestHandler):
 
         if path == "/api/loop/collab/overview":
             self._get_collab_overview(conn, user)
+            return
+
+        if path == "/api/loadloop/space/overview":
+            self._get_loadloop_space_overview(conn, user)
+            return
+
+        if path == "/api/loadloop/space/notifications":
+            self._get_loadloop_space_notifications(conn, user)
             return
 
         if path.startswith("/api/loop/legs/") and path.count("/") == 4:
@@ -2378,6 +2387,36 @@ class Relay360Handler(BaseHTTPRequestHandler):
                     self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid collab booking id.")
                     return
                 self._post_collab_booking_status(conn, user, booking_id, body)
+                return
+
+        if path == "/api/loadloop/space/requests":
+            self._post_loadloop_space_request(conn, user, body)
+            return
+
+        if path == "/api/loadloop/space/vehicles":
+            self._post_loadloop_space_vehicle(conn, user, body)
+            return
+
+        if path.startswith("/api/loadloop/space/requests/") and path.endswith("/respond"):
+            parts = path.split("/")
+            if len(parts) == 7:
+                try:
+                    req_id = int(parts[5])
+                except ValueError:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid space request id.")
+                    return
+                self._post_loadloop_space_respond(conn, user, req_id, body)
+                return
+
+        if path.startswith("/api/loadloop/space/notifications/") and path.endswith("/seen"):
+            parts = path.split("/")
+            if len(parts) == 7:
+                try:
+                    req_id = int(parts[5])
+                except ValueError:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid notification request id.")
+                    return
+                self._post_loadloop_space_seen(conn, user, req_id)
                 return
 
         self._send_error_json(HTTPStatus.NOT_FOUND, "API route not found.")
@@ -4986,6 +5025,15 @@ class Relay360Handler(BaseHTTPRequestHandler):
         if not pickup or not drop or not win_start or not win_end:
             self._send_error_json(HTTPStatus.BAD_REQUEST, "Pickup, drop, and time window are required.")
             return
+        try:
+            dt_start = parse_iso_dt(win_start)
+            dt_end = parse_iso_dt(win_end)
+        except ValueError:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid pickup window timestamp format.")
+            return
+        if dt_end <= dt_start:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Pickup window end time must be after start time.")
+            return
         if weight <= 0 or volume <= 0 or base_rate <= 0:
             self._send_error_json(HTTPStatus.BAD_REQUEST, "Weight, volume, and base rate must be positive.")
             return
@@ -6671,6 +6719,635 @@ class Relay360Handler(BaseHTTPRequestHandler):
                 conn.execute("UPDATE shipments SET status = ? WHERE id = ?", (ship_status, bk["shipment_id"]))
             updated = conn.execute("SELECT * FROM shared_cargo_bookings WHERE id = ?", (booking_id,)).fetchone()
         self._send_json(HTTPStatus.OK, {"booking": _row_to_dict(updated)})
+
+    # ---------- LOADLOOP Two-Way Business <-> Transporter Space Requests ----------
+
+    def _evaluate_space_conditions(
+        self,
+        conn: sqlite3.Connection,
+        req_dict: dict[str, Any],
+        hub_map: Optional[dict[str, tuple[float, float]]] = None,
+    ) -> dict[str, Any]:
+        """Evaluate Place, Timing, and Space Capacity conditions for a business space request."""
+        if hub_map is None:
+            hub_map = load_hub_map(conn)
+
+        req_route = str(req_dict.get("requested_route", "")).strip()
+        pickup = str(req_dict.get("pickup_place", "")).strip()
+        drop = str(req_dict.get("drop_place", "")).strip()
+        if (not pickup or not drop) and "→" in req_route:
+            parts = [p.strip() for p in req_route.split("→") if p.strip()]
+            if not pickup and parts:
+                pickup = parts[0]
+            if not drop and len(parts) > 1:
+                drop = parts[-1]
+        elif (not pickup or not drop) and "->" in req_route:
+            parts = [p.strip() for p in req_route.split("->") if p.strip()]
+            if not pickup and parts:
+                pickup = parts[0]
+            if not drop and len(parts) > 1:
+                drop = parts[-1]
+
+        veh_route = str(req_dict.get("vehicle_route", "")).strip()
+        veh_cur = str(req_dict.get("truck_current_location", "")).strip()
+        veh_dest = str(req_dict.get("truck_destination", "")).strip()
+        if (not veh_cur or not veh_dest) and "→" in veh_route:
+            parts = [p.strip() for p in veh_route.split("→") if p.strip()]
+            if not veh_cur and parts:
+                veh_cur = parts[0]
+            if not veh_dest and len(parts) > 1:
+                veh_dest = parts[-1]
+
+        corridor_text = f"{veh_route} {veh_cur} {veh_dest}".lower()
+        pickup_low = pickup.lower()
+        drop_low = drop.lower()
+
+        pickup_ok = bool(pickup_low) and (pickup_low in corridor_text)
+        pickup_dist = None
+        if not pickup_ok and pickup and veh_cur:
+            pickup_dist = distance_between_hubs(pickup, veh_cur, hub_map)
+            if pickup_dist is not None and pickup_dist <= 50.0:
+                pickup_ok = True
+
+        drop_ok = bool(drop_low) and (drop_low in corridor_text)
+        drop_dist = None
+        if not drop_ok and drop and veh_dest:
+            drop_dist = distance_between_hubs(drop, veh_dest, hub_map)
+            if drop_dist is not None and drop_dist <= 50.0:
+                drop_ok = True
+
+        if not pickup and not drop:
+            place_match = req_route.lower() in corridor_text or corridor_text in req_route.lower()
+            place_detail = (
+                f"Route matches truck corridor ({veh_route})"
+                if place_match
+                else f"Review route ({req_route}) vs truck ({veh_route})"
+            )
+        else:
+            place_match = pickup_ok and drop_ok
+            if place_match:
+                if pickup_dist and pickup_dist > 0:
+                    place_detail = f"Place matched: {pickup}→{drop} along {veh_route} (~{pickup_dist:g} km pickup offset)"
+                else:
+                    place_detail = f"Exact corridor match: {pickup} → {drop} aligns with {veh_route}"
+            else:
+                place_detail = f"Location check needed: requested {pickup or '?'} → {drop or '?'} vs truck {veh_route}"
+
+        # Timing comparison against truck departure_time
+        req_timing = str(req_dict.get("requested_timing", "")).strip()
+        truck_dep = str(req_dict.get("departure_time", "")).strip()
+        req_low = req_timing.lower()
+        dep_low = truck_dep.lower()
+        if not req_low or "flex" in req_low or not dep_low:
+            timing_match = True
+            timing_detail = (
+                f"Flexible timing aligns with truck departure ({truck_dep or 'Scheduled'})"
+            )
+        else:
+            day_match = (
+                ("today" in req_low and "today" in dep_low)
+                or ("tomorrow" in req_low and "tomorrow" in dep_low)
+                or (req_low[:10] == dep_low[:10] and len(req_low) >= 10)
+                or ("today" not in req_low and "tomorrow" not in req_low)
+            )
+            req_hours = re.findall(r"(\d{1,2}):(\d{2})", req_low)
+            dep_hours = re.findall(r"(\d{1,2}):(\d{2})", dep_low)
+            hour_ok = True
+            if req_hours and dep_hours:
+                rm = int(req_hours[0][0]) * 60 + int(req_hours[0][1])
+                dm = int(dep_hours[0][0]) * 60 + int(dep_hours[0][1])
+                hour_ok = abs(rm - dm) <= 240
+            timing_match = day_match and hour_ok
+            timing_detail = (
+                f"Timing matched: {req_timing} fits truck departure ({truck_dep})"
+                if timing_match
+                else f"Timing differs: requested {req_timing} vs truck departure {truck_dep}"
+            )
+
+        # Space / cargo capacity check
+        req_w = float(req_dict.get("cargo_weight_tonnes") or 0)
+        avail_w = float(req_dict.get("live_available_capacity_tonnes") or 0)
+        space_match = avail_w >= req_w and req_w > 0
+        space_detail = (
+            f"Space sufficient: {req_w:g}t cargo fits in {avail_w:g}t free"
+            if space_match
+            else f"Insufficient space: {req_w:g}t requested vs {avail_w:g}t free"
+        )
+
+        all_matched = bool(place_match and timing_match and space_match)
+        return {
+            "placeMatch": bool(place_match),
+            "placeDetail": place_detail,
+            "timingMatch": bool(timing_match),
+            "timingDetail": timing_detail,
+            "spaceMatch": bool(space_match),
+            "spaceDetail": space_detail,
+            "allMatched": all_matched,
+            "matchLabel": "All Conditions Matched" if all_matched else "Partial Match — Review Conditions",
+        }
+
+    def _serialize_space_request(
+        self,
+        row: sqlite3.Row,
+        viewer_role: str,
+        conn: Optional[sqlite3.Connection] = None,
+        hub_map: Optional[dict[str, tuple[float, float]]] = None,
+    ) -> dict[str, Any]:
+        item = _row_to_dict(row)
+        is_accepted = item["status"] == "Accepted"
+        # Share private contact details strictly after acceptance (or for admin)
+        if viewer_role == "business" and not is_accepted:
+            item["transporter_contact_name"] = ""
+            item["transporter_contact_email"] = ""
+        if viewer_role == "operator" and not is_accepted:
+            item["business_contact_email"] = ""
+        item["agreed_estimated_charge"] = int(
+            round(float(item["cargo_weight_tonnes"]) * float(item.get("rate_per_ton") or 0))
+        )
+        if conn is not None:
+            item["conditions"] = self._evaluate_space_conditions(conn, item, hub_map=hub_map)
+        return item
+
+    def _get_loadloop_space_overview(
+        self, conn: sqlite3.Connection, user: sqlite3.Row
+    ) -> None:
+        role = user["role"]
+        truck_rows = conn.execute(
+            """
+            SELECT t.id, t.user_id AS transporter_user_id, t.company_name, t.truck_code,
+                   t.vehicle_type, t.total_capacity_tonnes, t.occupied_tonnes,
+                   t.available_capacity_tonnes, t.current_location, t.route, t.destination,
+                   t.rate_per_ton, t.departure_time, t.status, t.created_at,
+                   u.business_name AS transporter_account_business
+            FROM transport_company_trucks t
+            JOIN users u ON u.id = t.user_id
+            ORDER BY t.available_capacity_tonnes DESC, t.id DESC
+            """
+        ).fetchall()
+        transporters = [_row_to_dict(r) for r in truck_rows]
+        my_vehicles = [t for t in transporters if t["transporter_user_id"] == user["id"]] if role == "operator" else transporters
+
+        base_select = """
+            SELECT r.*, t.available_capacity_tonnes AS live_available_capacity_tonnes,
+                   t.total_capacity_tonnes AS vehicle_total_capacity_tonnes,
+                   t.occupied_tonnes AS vehicle_occupied_tonnes,
+                   t.current_location AS truck_current_location,
+                   t.destination AS truck_destination,
+                   t.rate_per_ton, t.departure_time, t.status AS vehicle_status
+            FROM loadloop_space_requests r
+            JOIN transport_company_trucks t ON t.id = r.truck_id
+        """
+        if role == "admin":
+            req_rows = conn.execute(base_select + " ORDER BY r.id DESC").fetchall()
+        elif role == "operator":
+            req_rows = conn.execute(
+                base_select + " WHERE r.transporter_user_id = ? ORDER BY r.id DESC",
+                (user["id"],),
+            ).fetchall()
+        else:
+            req_rows = conn.execute(
+                base_select + " WHERE r.business_user_id = ? ORDER BY r.id DESC",
+                (user["id"],),
+            ).fetchall()
+
+        hub_map = load_hub_map(conn)
+        requests = [
+            self._serialize_space_request(r, role, conn=conn, hub_map=hub_map)
+            for r in req_rows
+        ]
+        pending_notifications = [
+            r for r in requests
+            if r["status"] == "Pending"
+            and (role == "admin" or r["transporter_user_id"] == user["id"])
+        ]
+        unseen = [
+            r for r in pending_notifications
+            if int(r.get("notification_seen") or 0) == 0
+        ]
+        confirmed = [r for r in requests if r["status"] == "Accepted"]
+        pending_count = sum(
+            1 for r in requests
+            if r["status"] == "Pending"
+            and (role == "admin" or r["transporter_user_id"] == user["id"] or r["business_user_id"] == user["id"])
+        )
+
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "role": role,
+                "transporters": transporters,
+                "myVehicles": my_vehicles,
+                "requests": requests,
+                "unseenNotifications": unseen,
+                "pendingNotifications": pending_notifications,
+                "confirmedConnections": confirmed,
+                "pendingCount": pending_count,
+            },
+        )
+
+    def _get_loadloop_space_notifications(
+        self, conn: sqlite3.Connection, user: sqlite3.Row
+    ) -> None:
+        if user["role"] not in ("operator", "admin"):
+            self._send_json(HTTPStatus.OK, {"pendingCount": 0, "unseenNotifications": []})
+            return
+
+        base_select = """
+            SELECT r.*, t.available_capacity_tonnes AS live_available_capacity_tonnes,
+                   t.total_capacity_tonnes AS vehicle_total_capacity_tonnes,
+                   t.occupied_tonnes AS vehicle_occupied_tonnes,
+                   t.current_location AS truck_current_location,
+                   t.destination AS truck_destination,
+                   t.rate_per_ton, t.departure_time, t.status AS vehicle_status
+            FROM loadloop_space_requests r
+            JOIN transport_company_trucks t ON t.id = r.truck_id
+            WHERE r.status = 'Pending'
+        """
+        if user["role"] == "operator":
+            rows = conn.execute(
+                base_select + " AND r.transporter_user_id = ? ORDER BY r.id DESC",
+                (user["id"],),
+            ).fetchall()
+        else:
+            rows = conn.execute(base_select + " ORDER BY r.id DESC").fetchall()
+
+        hub_map = load_hub_map(conn)
+        serialized = [
+            self._serialize_space_request(r, user["role"], conn=conn, hub_map=hub_map)
+            for r in rows
+        ]
+        unseen = [r for r in serialized if int(r.get("notification_seen") or 0) == 0]
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "pendingCount": len(serialized),
+                "pendingNotifications": serialized,
+                "unseenNotifications": unseen,
+            },
+        )
+
+    def _post_loadloop_space_vehicle(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        if user["role"] not in ("operator", "admin"):
+            self._send_error_json(
+                HTTPStatus.FORBIDDEN,
+                "Only Transporter accounts can publish fleet vehicles.",
+            )
+            return
+        self._post_collab_truck(conn, user, body)
+
+    def _post_loadloop_space_request(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, body: dict[str, Any]
+    ) -> None:
+        if user["role"] not in ("business", "admin"):
+            self._send_error_json(
+                HTTPStatus.FORBIDDEN,
+                "Switch to a Business Login account to request cargo space from a transporter.",
+            )
+            return
+
+        try:
+            truck_id = int(body.get("truck_id", 0))
+            weight = float(body.get("cargo_weight_tonnes", 0))
+        except (TypeError, ValueError):
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Valid vehicle selection and cargo weight are required.")
+            return
+
+        pickup_place = str(body.get("pickup_place", "")).strip()
+        drop_place = str(body.get("drop_place", "")).strip()
+        requested_route = str(body.get("requested_route", "")).strip()
+        if not requested_route and (pickup_place or drop_place):
+            requested_route = f"{pickup_place} → {drop_place}".strip(" →")
+        elif requested_route and (not pickup_place or not drop_place):
+            sep = "→" if "→" in requested_route else ("->" if "->" in requested_route else None)
+            if sep:
+                parts = [p.strip() for p in requested_route.split(sep) if p.strip()]
+                if not pickup_place and parts:
+                    pickup_place = parts[0]
+                if not drop_place and len(parts) > 1:
+                    drop_place = parts[-1]
+        requested_timing = str(body.get("requested_timing", "")).strip()
+        cargo_type = str(body.get("cargo_type", "")).strip()
+        cargo_notes = str(body.get("cargo_notes", "")).strip()
+
+        if truck_id <= 0 or len(requested_route) < 3 or not cargo_type or weight <= 0:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "Vehicle, requested route, cargo type, and positive cargo weight are required.",
+            )
+            return
+
+        truck = conn.execute(
+            """
+            SELECT t.*, u.name AS transporter_contact_name,
+                   u.email AS transporter_contact_email,
+                   u.business_name AS transporter_business_name
+            FROM transport_company_trucks t
+            JOIN users u ON u.id = t.user_id
+            WHERE t.id = ?
+            """,
+            (truck_id,),
+        ).fetchone()
+        if not truck:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Selected transporter vehicle not found.")
+            return
+
+        if truck["user_id"] == user["id"]:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "You cannot request available cargo space on your own vehicle.",
+            )
+            return
+
+        if float(truck["available_capacity_tonnes"]) <= 0:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "This vehicle currently has no remaining available capacity.",
+            )
+            return
+
+        if weight > float(truck["available_capacity_tonnes"]):
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                f"Requested {weight:g}t exceeds vehicle's available capacity ({truck['available_capacity_tonnes']:g}t).",
+            )
+            return
+
+        dup_pending = conn.execute(
+            """
+            SELECT id FROM loadloop_space_requests
+            WHERE business_user_id = ? AND truck_id = ? AND status = 'Pending'
+            """,
+            (user["id"], truck_id),
+        ).fetchone()
+        if dup_pending:
+            self._send_error_json(
+                HTTPStatus.CONFLICT,
+                "A pending space request already exists for this vehicle. Wait for transporter confirmation.",
+            )
+            return
+
+        dup_accepted = conn.execute(
+            """
+            SELECT id FROM loadloop_space_requests
+            WHERE business_user_id = ? AND truck_id = ? AND status = 'Accepted'
+              AND LOWER(requested_route) = LOWER(?) AND LOWER(cargo_type) = LOWER(?)
+              AND ABS(cargo_weight_tonnes - ?) < 0.01
+            """,
+            (user["id"], truck_id, requested_route, cargo_type, weight),
+        ).fetchone()
+        if dup_accepted:
+            self._send_error_json(
+                HTTPStatus.CONFLICT,
+                "An identical space connection has already been accepted for this vehicle and cargo.",
+            )
+            return
+
+        now = utc_now_iso()
+        if not requested_timing:
+            requested_timing = str(truck["departure_time"] or "Flexible").strip()
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO loadloop_space_requests (
+                    business_user_id, transporter_user_id, truck_id,
+                    business_name, business_contact_name, business_contact_email,
+                    transporter_company, transporter_contact_name, transporter_contact_email,
+                    vehicle_code, vehicle_type, vehicle_route,
+                    pickup_place, drop_place, requested_route, requested_timing,
+                    cargo_type, cargo_weight_tonnes, cargo_notes,
+                    status, capacity_confirmed, notification_seen, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', 0, 0, ?)
+                """,
+                (
+                    user["id"],
+                    truck["user_id"],
+                    truck_id,
+                    user["business_name"],
+                    user["name"],
+                    user["email"],
+                    truck["company_name"] or truck["transporter_business_name"],
+                    truck["transporter_contact_name"],
+                    truck["transporter_contact_email"],
+                    truck["truck_code"],
+                    truck["vehicle_type"],
+                    truck["route"],
+                    pickup_place or truck["current_location"],
+                    drop_place or truck["destination"],
+                    requested_route,
+                    requested_timing,
+                    cargo_type,
+                    round(weight, 2),
+                    cargo_notes,
+                    now,
+                ),
+            )
+            row = conn.execute(
+                """
+                SELECT r.*, t.available_capacity_tonnes AS live_available_capacity_tonnes,
+                       t.total_capacity_tonnes AS vehicle_total_capacity_tonnes,
+                       t.occupied_tonnes AS vehicle_occupied_tonnes,
+                       t.current_location AS truck_current_location,
+                       t.destination AS truck_destination,
+                       t.rate_per_ton, t.departure_time, t.status AS vehicle_status
+                FROM loadloop_space_requests r
+                JOIN transport_company_trucks t ON t.id = r.truck_id
+                WHERE r.id = ?
+                """,
+                (cur.lastrowid,),
+            ).fetchone()
+
+        self._send_json(
+            HTTPStatus.CREATED,
+            {"request": self._serialize_space_request(row, user["role"], conn=conn)},
+        )
+
+    def _post_loadloop_space_respond(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, req_id: int, body: dict[str, Any]
+    ) -> None:
+        if user["role"] not in ("operator", "admin"):
+            self._send_error_json(
+                HTTPStatus.FORBIDDEN,
+                "Only the assigned Transporter account can accept or reject space requests.",
+            )
+            return
+
+        raw_decision = str(body.get("decision", "")).strip().lower()
+        if raw_decision in {"accept", "accepted"}:
+            decision = "Accepted"
+        elif raw_decision in {"reject", "rejected"}:
+            decision = "Rejected"
+        else:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "decision must be Accepted or Rejected.")
+            return
+
+        capacity_confirmed = bool(body.get("capacity_confirmed"))
+        note = str(body.get("transporter_response_note", "")).strip()
+        confirmed_cap_raw = body.get("confirmed_available_tonnes")
+        confirmed_cap: Optional[float] = None
+        if confirmed_cap_raw is not None and str(confirmed_cap_raw).strip() != "":
+            try:
+                confirmed_cap = float(confirmed_cap_raw)
+            except (TypeError, ValueError):
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid confirmed available tonnage.")
+                return
+
+        now = utc_now_iso()
+        conn.isolation_level = None
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            req = conn.execute(
+                "SELECT * FROM loadloop_space_requests WHERE id = ?", (req_id,)
+            ).fetchone()
+            if not req:
+                conn.execute("ROLLBACK;")
+                self._send_error_json(HTTPStatus.NOT_FOUND, "Space request not found.")
+                return
+
+            if user["role"] != "admin" and req["transporter_user_id"] != user["id"]:
+                conn.execute("ROLLBACK;")
+                self._send_error_json(
+                    HTTPStatus.FORBIDDEN,
+                    "Not authorized to respond to another transporter's request.",
+                )
+                return
+
+            if req["status"] != "Pending":
+                conn.execute("ROLLBACK;")
+                self._send_error_json(
+                    HTTPStatus.CONFLICT,
+                    f"This request has already been {req['status'].lower()}.",
+                )
+                return
+
+            truck = conn.execute(
+                "SELECT * FROM transport_company_trucks WHERE id = ?",
+                (req["truck_id"],),
+            ).fetchone()
+            if not truck:
+                conn.execute("ROLLBACK;")
+                self._send_error_json(HTTPStatus.NOT_FOUND, "Linked vehicle record no longer exists.")
+                return
+
+            if decision == "Accepted":
+                if not capacity_confirmed:
+                    conn.execute("ROLLBACK;")
+                    self._send_error_json(
+                        HTTPStatus.BAD_REQUEST,
+                        "Please confirm that your vehicle has sufficient available capacity before accepting.",
+                    )
+                    return
+
+                weight_req = float(req["cargo_weight_tonnes"])
+                avail = float(truck["available_capacity_tonnes"])
+                if avail < weight_req:
+                    conn.execute("ROLLBACK;")
+                    self._send_error_json(
+                        HTTPStatus.CONFLICT,
+                        f"Insufficient remaining vehicle capacity ({avail:g}t left vs {weight_req:g}t requested).",
+                    )
+                    return
+
+                if confirmed_cap is not None and confirmed_cap < weight_req:
+                    conn.execute("ROLLBACK;")
+                    self._send_error_json(
+                        HTTPStatus.BAD_REQUEST,
+                        f"Confirmed available capacity ({confirmed_cap:g}t) is below requested {weight_req:g}t.",
+                    )
+                    return
+
+                new_occupied = round(float(truck["occupied_tonnes"]) + weight_req, 2)
+                new_avail = round(max(0.0, avail - weight_req), 2)
+                new_truck_status = "Full" if new_avail <= 0.05 else "Space Available"
+                final_confirmed_cap = round(confirmed_cap if confirmed_cap is not None else avail, 2)
+
+                conn.execute(
+                    """
+                    UPDATE transport_company_trucks
+                    SET occupied_tonnes = ?, available_capacity_tonnes = ?, status = ?
+                    WHERE id = ?
+                    """,
+                    (new_occupied, new_avail, new_truck_status, truck["id"]),
+                )
+                conn.execute(
+                    """
+                    UPDATE loadloop_space_requests
+                    SET status = 'Accepted', capacity_confirmed = 1,
+                        confirmed_available_tonnes = ?, transporter_response_note = ?,
+                        notification_seen = 1, responded_at = ?
+                    WHERE id = ?
+                    """,
+                    (final_confirmed_cap, note, now, req_id),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE loadloop_space_requests
+                    SET status = 'Rejected', capacity_confirmed = 0,
+                        transporter_response_note = ?, notification_seen = 1,
+                        responded_at = ?
+                    WHERE id = ?
+                    """,
+                    (note, now, req_id),
+                )
+
+            conn.execute("COMMIT;")
+        except Exception:
+            conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.isolation_level = ""
+
+        updated_req = conn.execute(
+            """
+            SELECT r.*, t.available_capacity_tonnes AS live_available_capacity_tonnes,
+                   t.total_capacity_tonnes AS vehicle_total_capacity_tonnes,
+                   t.occupied_tonnes AS vehicle_occupied_tonnes,
+                   t.current_location AS truck_current_location,
+                   t.destination AS truck_destination,
+                   t.rate_per_ton, t.departure_time, t.status AS vehicle_status
+            FROM loadloop_space_requests r
+            JOIN transport_company_trucks t ON t.id = r.truck_id
+            WHERE r.id = ?
+            """,
+            (req_id,),
+        ).fetchone()
+        updated_truck = conn.execute(
+            "SELECT * FROM transport_company_trucks WHERE id = ?",
+            (updated_req["truck_id"],),
+        ).fetchone()
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "request": self._serialize_space_request(updated_req, user["role"], conn=conn),
+                "truck": _row_to_dict(updated_truck),
+            },
+        )
+
+    def _post_loadloop_space_seen(
+        self, conn: sqlite3.Connection, user: sqlite3.Row, req_id: int
+    ) -> None:
+        if user["role"] not in ("operator", "admin"):
+            self._send_json(HTTPStatus.OK, {"updated": False})
+            return
+        req = conn.execute(
+            "SELECT id, transporter_user_id FROM loadloop_space_requests WHERE id = ?",
+            (req_id,),
+        ).fetchone()
+        if not req:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Request not found.")
+            return
+        if user["role"] != "admin" and req["transporter_user_id"] != user["id"]:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Not authorized.")
+            return
+        with conn:
+            conn.execute(
+                "UPDATE loadloop_space_requests SET notification_seen = 1 WHERE id = ?",
+                (req_id,),
+            )
+        self._send_json(HTTPStatus.OK, {"updated": True, "id": req_id})
 
     # ---------- DELETE Handlers ----------
 

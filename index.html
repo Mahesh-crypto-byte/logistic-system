@@ -141,8 +141,8 @@
                 <div class="field-group">
                     <label for="regRole">Account Role</label>
                     <select id="regRole">
-                        <option value="business">Business Exporter</option>
-                        <option value="operator">Truck Operator</option>
+                        <option value="business">Business Login (Small Business / Exporter)</option>
+                        <option value="operator">Transporter Login (Truck Operator)</option>
                     </select>
                 </div>
 
@@ -165,11 +165,11 @@
                 <div class="demo-label">Quick Demo Access</div>
                 <div class="demo-actions" style="grid-template-columns: repeat(3, minmax(0, 1fr));">
                     <button type="button" class="demo-pill-btn" onclick="fillDemoCredentials('demo@relay360.in', 'Relay360@123')">
-                        <strong>Exporter</strong>
+                        <strong>Business Login</strong>
                         <span>demo@relay360.in</span>
                     </button>
                     <button type="button" class="demo-pill-btn" onclick="fillDemoCredentials('operator@relay360.in', 'Operator@123')">
-                        <strong>Operator</strong>
+                        <strong>Transporter Login</strong>
                         <span>operator@relay360.in</span>
                     </button>
                     <button type="button" class="demo-pill-btn" onclick="fillDemoCredentials('admin@relay360.in', 'Admin360@123')">
@@ -240,6 +240,7 @@
             <button type="button" class="nav-btn" data-page="loadloop" onclick="showPage('loadloop', this)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
                 LOOP LOAD
+                <span id="navLoopSpaceBadge" class="nav-tag hidden">0</span>
             </button>
 
             <p class="menu-label">2 · Monitor &amp; Rescue</p>
@@ -446,9 +447,16 @@
 
                         <datalist id="hubLocations">
                             <option value="Mumbai"></option>
+                            <option value="JNPT"></option>
                             <option value="JNPA"></option>
+                            <option value="Bhiwandi"></option>
+                            <option value="Panvel"></option>
+                            <option value="Taloja"></option>
+                            <option value="Thane"></option>
+                            <option value="Chakan"></option>
                             <option value="Nashik"></option>
                             <option value="Pune"></option>
+                            <option value="Jammu"></option>
                             <option value="Delhi"></option>
                             <option value="Bengaluru"></option>
                             <option value="Surat"></option>
@@ -1503,6 +1511,7 @@
                                 <p class="card-subtitle">Log goods, transport medium, corridor distance, and automatic ₹/km rate</p>
                             </div>
                         </div>
+                        <div id="shipmentDraftNotice" class="loop-discount-box hidden" style="margin-bottom:14px;"></div>
                         <form id="createShipmentForm" class="grid-form" onsubmit="createShipment(event)">
                             <div class="field-group">
                                 <label for="newShipmentRoute">Route</label>
@@ -2093,6 +2102,10 @@
                 <div class="connect-tabs" role="tablist" aria-label="Loop Load and TruckLink sections" style="margin-bottom:18px;">
                     <button type="button" class="connect-tab active" data-loop-tab="map" onclick="switchLoopTab('map', this)">
                         Live Map &amp; Truck Booking
+                    </button>
+                    <button type="button" class="connect-tab" data-loop-tab="space" onclick="switchLoopTab('space', this)">
+                        Space Requests (Business ↔ Transporter)
+                        <span id="loopTabSpaceBadge" class="connect-tab-count hidden">0</span>
                     </button>
                     <button type="button" class="connect-tab" data-loop-tab="collab" onclick="switchLoopTab('collab', this)">
                         Mode A &amp; B: Smart Cargo Collab
@@ -2750,6 +2763,154 @@
                                 </div>
                             </div>
                             <div id="collabBookingsList"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- =========================================================
+                     SUB-TAB 5: TWO-WAY SPACE REQUESTS (BUSINESS <-> TRANSPORTER)
+                     ========================================================= -->
+                <div id="loopTab-space" class="loop-tab-panel hidden">
+                    <div class="loop-banner">
+                        <div>
+                            <div class="eyebrow-pill" style="margin-bottom:6px;">LOADLOOP · TWO-WAY CAPACITY EXCHANGE</div>
+                            <strong style="font-family:var(--font-display); font-size:18px;">Business &amp; Transporter Space Request Workflow</strong>
+                            <p style="color:#bfd0df; font-size:13px; margin-top:4px;">
+                                Businesses inspect live fleet vehicles and request cargo space. Transporters receive instant pop-up alerts, verify remaining capacity, and accept or reject to establish a confirmed connection.
+                            </p>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <span id="llSpaceRoleBadge" class="badge badge-teal">Business View</span>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="loadLoadloopSpace()">Refresh Status</button>
+                        </div>
+                    </div>
+
+                    <!-- BUSINESS LOGIN SIDE -->
+                    <div id="llSpaceBusinessPanel" class="hidden">
+                        <div class="section-card">
+                            <div class="card-header">
+                                <div>
+                                    <h3>Available Transporters &amp; Fleet Vehicles</h3>
+                                    <p class="card-subtitle">Inspect vehicle type, route, schedule, and remaining cargo tonnage, then click Request Available Space</p>
+                                </div>
+                                <div style="min-width:230px;">
+                                    <label class="sr-only" for="llSpaceSearch">Filter transporters or routes</label>
+                                    <input type="text" id="llSpaceSearch" class="control-input" placeholder="Search company, truck, or route..." oninput="renderLoadloopTransporters()">
+                                </div>
+                            </div>
+                            <div id="llSpaceTransportersList" class="provider-grid"></div>
+                        </div>
+
+                        <div class="two-col-grid">
+                            <div class="section-card">
+                                <div class="card-header">
+                                    <div>
+                                        <h3>My Space Requests</h3>
+                                        <p class="card-subtitle">Live status updates synced with transporter responses (Pending, Accepted, Rejected)</p>
+                                    </div>
+                                </div>
+                                <div id="llBusinessRequestsList"></div>
+                            </div>
+
+                            <div class="section-card">
+                                <div class="card-header">
+                                    <div>
+                                        <h3>Confirmed Connections &amp; Agreed Cargo</h3>
+                                        <p class="card-subtitle">Mutually shared transporter contact and agreed transport details after acceptance</p>
+                                    </div>
+                                </div>
+                                <div id="llBusinessConfirmedList"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- TRANSPORTER LOGIN SIDE -->
+                    <div id="llSpaceTransporterPanel" class="hidden">
+                        <div class="two-col-grid" style="margin-bottom:20px;">
+                            <div class="section-card">
+                                <div class="card-header">
+                                    <div>
+                                        <h3>Incoming Space Requests</h3>
+                                        <p class="card-subtitle">Verify available vehicle capacity before accepting or rejecting business requests</p>
+                                    </div>
+                                    <span id="llTransporterPendingPill" class="badge badge-amber">0 Pending</span>
+                                </div>
+                                <div id="llTransporterRequestsList"></div>
+                            </div>
+
+                            <div class="section-card">
+                                <div class="card-header">
+                                    <div>
+                                        <h3>Confirmed Connections &amp; Business Details</h3>
+                                        <p class="card-subtitle">Shared business contact and agreed cargo details for accepted requests</p>
+                                    </div>
+                                </div>
+                                <div id="llTransporterConfirmedList"></div>
+                            </div>
+                        </div>
+
+                        <div class="split-workspace">
+                            <div class="section-card">
+                                <div class="card-header">
+                                    <div>
+                                        <h3>Publish Fleet Vehicle Capacity</h3>
+                                        <p class="card-subtitle">Register a truck on this transporter account so small businesses can request cargo space</p>
+                                    </div>
+                                </div>
+                                <form id="llAddVehicleForm" class="grid-form" onsubmit="submitTransporterSpaceVehicle(event)">
+                                    <div class="field-group">
+                                        <label for="llVehCode">Truck Registration / Code</label>
+                                        <input type="text" id="llVehCode" placeholder="MH-14-TX-5120" required>
+                                    </div>
+                                    <div class="field-group">
+                                        <label for="llVehType">Vehicle Type</label>
+                                        <select id="llVehType">
+                                            <option value="14ft Eicher">14ft Eicher</option>
+                                            <option value="19ft Container">19ft Container</option>
+                                            <option value="32ft Container">32ft Container</option>
+                                            <option value="Reefer Truck">Reefer Truck</option>
+                                            <option value="Pickup 8ft">Pickup 8ft</option>
+                                        </select>
+                                    </div>
+                                    <div class="field-group">
+                                        <label for="llVehTotalCap">Total Capacity (Tonnes)</label>
+                                        <input type="number" id="llVehTotalCap" value="8.0" min="0.5" step="0.5" required>
+                                    </div>
+                                    <div class="field-group">
+                                        <label for="llVehOccupied">Already Loaded (Tonnes)</label>
+                                        <input type="number" id="llVehOccupied" value="2.0" min="0" step="0.5" required>
+                                    </div>
+                                    <div class="field-group">
+                                        <label for="llVehOrigin">Current Location</label>
+                                        <input type="text" id="llVehOrigin" list="hubLocations" value="Pune" required>
+                                    </div>
+                                    <div class="field-group">
+                                        <label for="llVehDest">Destination</label>
+                                        <input type="text" id="llVehDest" list="hubLocations" value="Mumbai" required>
+                                    </div>
+                                    <div class="field-group">
+                                        <label for="llVehRoute">Full Route</label>
+                                        <input type="text" id="llVehRoute" placeholder="Pune → Panvel → Mumbai">
+                                    </div>
+                                    <div class="field-group">
+                                        <label for="llVehRate">Rate per Tonne (₹)</label>
+                                        <input type="number" id="llVehRate" value="2000" min="500" step="50" required>
+                                    </div>
+                                    <div class="full-span">
+                                        <button type="submit" class="btn btn-primary btn-full">Publish Vehicle Availability</button>
+                                    </div>
+                                </form>
+                            </div>
+
+                            <div class="section-card">
+                                <div class="card-header">
+                                    <div>
+                                        <h3>My Active Fleet Vehicles</h3>
+                                        <p class="card-subtitle">Remaining available tonnage updates automatically when requests are accepted</p>
+                                    </div>
+                                </div>
+                                <div id="llTransporterVehiclesList"></div>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -3550,6 +3711,125 @@
                 <button type="submit" class="btn btn-signal">Submit Complaint &amp; Generate ID</button>
             </div>
         </form>
+    </div>
+</div>
+
+<!-- Business Side: Request Available Cargo Space Modal -->
+<div id="llRequestSpaceModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="llReqModalTitle" onclick="handleModalBackdropClick(event)">
+    <div class="modal-card" style="max-width:560px;">
+        <div class="card-header">
+            <div>
+                <div class="eyebrow-pill" style="margin-bottom:8px; color:var(--accent-teal); background:var(--accent-teal-soft); border-color:rgba(10,143,135,0.25);">
+                    LOADLOOP SPACE REQUEST
+                </div>
+                <h3 id="llReqModalTitle">Request Available Cargo Space</h3>
+                <p id="llReqModalSub" class="card-subtitle">Ask the selected transporter if their vehicle has capacity for your cargo.</p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" aria-label="Close modal" onclick="closeLoadloopRequestModal()">✕</button>
+        </div>
+
+        <div id="llReqVehicleSummary" class="rr-shipment-preview" style="margin-bottom:14px;"></div>
+
+        <form id="llRequestSpaceForm" class="grid-form" onsubmit="submitLoadloopSpaceRequest(event)">
+            <input type="hidden" id="llReqTruckId">
+            <div class="field-group">
+                <label for="llReqPickupPlace">Pickup Place / Hub</label>
+                <input type="text" id="llReqPickupPlace" list="hubLocations" placeholder="e.g. Mumbai" oninput="syncReqSpacePreview()" required>
+            </div>
+            <div class="field-group">
+                <label for="llReqDropPlace">Drop Place / Destination</label>
+                <input type="text" id="llReqDropPlace" list="hubLocations" placeholder="e.g. Pune" oninput="syncReqSpacePreview()" required>
+            </div>
+            <div class="field-group">
+                <label for="llReqTiming">Preferred Pickup Timing</label>
+                <input type="text" id="llReqTiming" placeholder="e.g. Today 18:00 or Flexible" oninput="syncReqSpacePreview()" required>
+            </div>
+            <div class="field-group">
+                <label for="llReqRoute">Requested Corridor Route</label>
+                <input type="text" id="llReqRoute" list="hubLocations" placeholder="e.g. Mumbai → Pune" oninput="syncReqSpacePreview()" required>
+            </div>
+            <div class="field-group">
+                <label for="llReqCargoType">Cargo Type</label>
+                <select id="llReqCargoType" onchange="syncReqSpacePreview()" required>
+                    <option value="Textiles">Textiles</option>
+                    <option value="Electronics">Electronics</option>
+                    <option value="FMCG / Food">FMCG / Food</option>
+                    <option value="Steel / Metal">Steel / Metal</option>
+                    <option value="Machinery">Machinery</option>
+                    <option value="Refrigerated Goods">Refrigerated Goods</option>
+                    <option value="General Goods">General Goods</option>
+                </select>
+            </div>
+            <div class="field-group">
+                <label for="llReqWeight">Cargo Weight (Tonnes)</label>
+                <input type="number" id="llReqWeight" min="0.1" step="0.1" value="1.5" oninput="syncReqSpacePreview()" required>
+            </div>
+            <div class="field-group full-span">
+                <label for="llReqNotes">Cargo Details &amp; Pickup Notes</label>
+                <textarea id="llReqNotes" rows="2" class="control-input" placeholder="Packages, loading dock timing, or special handling notes..."></textarea>
+            </div>
+            <div id="llReqConditionPreview" class="full-span rr-shipment-preview" style="font-size:12px;"></div>
+            <div class="full-span item-actions" style="justify-content:flex-end;">
+                <button type="button" class="btn btn-secondary" onclick="closeLoadloopRequestModal()">Cancel</button>
+                <button type="submit" class="btn btn-primary">Send Space Request</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Operator Side: Floating Clickable Pop-Up Link Notification -->
+<div id="llSpacePopupLinkBar" class="ll-popup-link-bar hidden" role="status" aria-live="polite">
+    <div style="min-width:0; flex:1;">
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
+            <span class="badge badge-teal" id="llPopupLinkMatchBadge">All Conditions Matched</span>
+            <span class="mono" style="font-size:11px; color:#cbd5e1;" id="llPopupLinkMeta">NEW REQUEST</span>
+        </div>
+        <strong id="llPopupLinkTitle" style="display:block; font-size:13.5px; color:#ffffff;">New Cargo Space Request</strong>
+        <p id="llPopupLinkSub" style="font-size:12px; color:#cbd5e1; margin-top:2px;">Click to verify place, timing &amp; vehicle capacity.</p>
+    </div>
+    <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+        <button type="button" class="btn btn-primary btn-sm" onclick="openPopupFromNotificationLink()">View Match &amp; Accept →</button>
+        <button type="button" class="btn btn-ghost btn-sm" style="color:#cbd5e1;" aria-label="Hide popup link" onclick="hidePopupLinkBar()">✕</button>
+    </div>
+</div>
+
+<!-- Transporter Side: Instant Pop-Up Incoming Request Notification Modal -->
+<div id="llSpacePopupModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="llPopupTitle">
+    <div class="modal-card" style="max-width:600px;">
+        <div class="card-header">
+            <div>
+                <div class="eyebrow-pill" style="margin-bottom:8px; color:var(--accent-teal); background:var(--accent-teal-soft); border-color:rgba(10,143,135,0.25);">
+                    LOADLOOP INCOMING REQUEST · CONDITION CHECK
+                </div>
+                <h3 id="llPopupTitle">Business Cargo Capacity &amp; Condition Match</h3>
+                <p class="card-subtitle">Review place, timing, and space conditions before accepting this business cargo share.</p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" aria-label="Minimize to popup link" onclick="dismissTransporterPopup()">✕</button>
+        </div>
+
+        <div id="llPopupBody" style="margin-bottom:14px;"></div>
+
+        <div style="margin-bottom:12px; padding:12px; border:1px solid var(--border-hairline); border-radius:10px; background:var(--bg-surface-subtle);">
+            <label style="display:flex; align-items:flex-start; gap:10px; font-size:13px; font-weight:600; cursor:pointer;">
+                <input type="checkbox" id="llPopupCapacityConfirm" style="width:auto; margin-top:3px;">
+                <span id="llPopupCapacityLabel">I confirm this vehicle has sufficient available cargo capacity and the place/timing conditions match.</span>
+            </label>
+            <div class="field-group" style="margin-top:10px;">
+                <label for="llPopupRespNote">Response Note (optional)</label>
+                <input type="text" id="llPopupRespNote" placeholder="e.g. Bay 3 ready at 18:00; call dock supervisor on arrival">
+            </div>
+        </div>
+
+        <div class="item-actions" style="justify-content:space-between; align-items:center;">
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-ghost btn-sm" onclick="dismissTransporterPopup()">Minimize to Link</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="openTransporterSpaceInbox()">Open Full Inbox</button>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-danger" onclick="respondPopupSpaceRequest('Rejected')">Reject</button>
+                <button type="button" class="btn btn-primary" onclick="respondPopupSpaceRequest('Accepted')">Accept &amp; Share Details</button>
+            </div>
+        </div>
     </div>
 </div>
 

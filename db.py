@@ -921,6 +921,39 @@ CREATE TABLE IF NOT EXISTS freight_rate_entries (
     created_at TEXT NOT NULL,
     FOREIGN KEY (uploaded_by) REFERENCES users (id) ON DELETE SET NULL
 );
+
+CREATE TABLE IF NOT EXISTS loadloop_space_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    business_user_id INTEGER NOT NULL,
+    transporter_user_id INTEGER NOT NULL,
+    truck_id INTEGER NOT NULL,
+    business_name TEXT NOT NULL,
+    business_contact_name TEXT NOT NULL DEFAULT '',
+    business_contact_email TEXT NOT NULL DEFAULT '',
+    transporter_company TEXT NOT NULL,
+    transporter_contact_name TEXT NOT NULL DEFAULT '',
+    transporter_contact_email TEXT NOT NULL DEFAULT '',
+    vehicle_code TEXT NOT NULL,
+    vehicle_type TEXT NOT NULL,
+    vehicle_route TEXT NOT NULL,
+    pickup_place TEXT NOT NULL DEFAULT '',
+    drop_place TEXT NOT NULL DEFAULT '',
+    requested_route TEXT NOT NULL,
+    requested_timing TEXT NOT NULL DEFAULT '',
+    cargo_type TEXT NOT NULL,
+    cargo_weight_tonnes REAL NOT NULL CHECK (cargo_weight_tonnes > 0),
+    cargo_notes TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending', 'Accepted', 'Rejected')),
+    capacity_confirmed INTEGER NOT NULL DEFAULT 0,
+    confirmed_available_tonnes REAL,
+    transporter_response_note TEXT NOT NULL DEFAULT '',
+    notification_seen INTEGER NOT NULL DEFAULT 0,
+    responded_at TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (business_user_id) REFERENCES users (id) ON DELETE CASCADE,
+    FOREIGN KEY (transporter_user_id) REFERENCES users (id) ON DELETE CASCADE,
+    FOREIGN KEY (truck_id) REFERENCES transport_company_trucks (id) ON DELETE CASCADE
+);
 """
 
 
@@ -1118,6 +1151,20 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     for col_name, col_def in provider_migrations:
         if col_name not in provider_cols:
             conn.execute(f"ALTER TABLE providers ADD COLUMN {col_name} {col_def};")
+
+    ll_space_cols = {
+        row["name"] for row in conn.execute("PRAGMA table_info(loadloop_space_requests)").fetchall()
+    }
+    if ll_space_cols:
+        for col_name, col_def in (
+            ("pickup_place", "TEXT NOT NULL DEFAULT ''"),
+            ("drop_place", "TEXT NOT NULL DEFAULT ''"),
+            ("requested_timing", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if col_name not in ll_space_cols:
+                conn.execute(
+                    f"ALTER TABLE loadloop_space_requests ADD COLUMN {col_name} {col_def};"
+                )
 
     quote_cols = {
         row["name"] for row in conn.execute("PRAGMA table_info(quotation_requests)").fetchall()
@@ -1361,6 +1408,16 @@ def _seed_initial_data(conn: sqlite3.Connection) -> None:
         ("Bengaluru", 12.9716, 77.5946, "KA"),
         ("Chennai", 13.0827, 80.2707, "TN"),
         ("Hyderabad", 17.3850, 78.4867, "TS"),
+        ("Jammu", 32.7266, 74.8570, "JK"),
+        ("Srinagar", 34.0837, 74.7973, "JK"),
+        ("Chandigarh", 30.7333, 76.7794, "CH"),
+        ("Jaipur", 26.9124, 75.7873, "RJ"),
+        ("Lucknow", 26.8467, 80.9462, "UP"),
+        ("Indore", 22.7196, 75.8577, "MP"),
+        ("Kolkata", 22.5726, 88.3639, "WB"),
+        ("Kochi", 9.9312, 76.2673, "KL"),
+        ("Visakhapatnam", 17.6868, 83.2185, "AP"),
+        ("Coimbatore", 11.0168, 76.9558, "TN"),
     ]
     conn.executemany(
         """
